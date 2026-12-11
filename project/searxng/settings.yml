@@ -1,0 +1,126 @@
+# Local metasearch for Tishina. Only Google, Brave, and DuckDuckGo.
+# Ads and tracker parameters are stripped before results reach the browser.
+# secret_key must match SEARXNG_SECRET in the app (favicon and image proxy HMAC).
+
+use_default_settings:
+  engines:
+    keep_only:
+      - google
+      - google images
+      - google news
+      - google videos
+      - brave
+      - brave.images
+      - brave.news
+      - brave.videos
+      - duckduckgo
+      - duckduckgo images
+      - duckduckgo news
+      - duckduckgo videos
+
+general:
+  instance_name: "Tishina"
+  debug: false
+  privacypolicy_url: false
+  donation_url: false
+  contact_url: false
+  enable_metrics: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  favicon_resolver: "duckduckgo"
+  default_lang: "auto"
+  ban_time_on_fail: 5
+  max_ban_time_on_fail: 60
+  formats:
+    - html
+    - json
+
+server:
+  secret_key: "tishina-local-7c4e9a2b8d1f6e0a5c3b9d7e4f1a6c82"
+  limiter: false
+  public_instance: false
+  image_proxy: true
+  method: "GET"
+  bind_address: "0.0.0.0"
+  port: 8080
+  base_url: "http://localhost:8080/"
+
+ui:
+  query_in_title: false
+  default_theme: simple
+  theme_args:
+    simple_style: auto
+
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 12.0
+  enable_http2: true
+
+plugins:
+  searx.plugins.tracker_url_remover.SXNGPlugin:
+    active: true
+  searx.plugins.hostnames.SXNGPlugin:
+    active: true
+
+# Drop ad and tracker hosts from the result list.
+hostnames:
+  remove:
+    - '(.*\.)?doubleclick\.net$'
+    - '(.*\.)?googlesyndication\.com$'
+    - '(.*\.)?googleadservices\.com$'
+    - '(.*\.)?adservice\.google\.[a-z.]+$'
+    - '(.*\.)?adnxs\.com$'
+    - '(.*\.)?taboola\.com$'
+    - '(.*\.)?outbrain\.com$'
+    - '(.*\.)?criteo\.com$'
+    - '(.*\.)?criteo\.net$'
+    - '(.*\.)?amazon-adsystem\.com$'
+    - '(.*\.)?scorecardresearch\.com$'
+    - '(.*\.)?quantserve\.com$'
+    - '(.*\.)?moatads\.com$'
+    - '(.*\.)?adsafeprotected\.com$'
+    - '(.*\.)?advertising\.com$'
+    - '(.*\.)?pubmatic\.com$'
+    - '(.*\.)?rubiconproject\.com$'
+    - '(.*\.)?openx\.net$'
+    - '(.*\.)?casalemedia\.com$'
+    - '(.*\.)?smartadserver\.com$'
+    - '(.*\.)?media\.net$'
+    - '(.*\.)?zedo\.com$'
+    - '(.*\.)?exoclick\.com$'
+    - '(.*\.)?popads\.net$'
+    - '(.*\.)?hotjar\.com$'
+    - '(.*\.)?mouseflow\.com$'
+    - '(.*\.)?fullstory\.com$'
+    - '(.*\.)?segment\.(io|com)$'
+    - '(.*\.)?mixpanel\.com$'
+    - '(.*\.)?facebook\.net$'
+
+# Upstream defaults ship Google and Brave web search disabled.
+engines:
+  - name: google
+    disabled: false
+  - name: google images
+    disabled: false
+  - name: google news
+    disabled: false
+  - name: google videos
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: brave.images
+    disabled: false
+  - name: brave.news
+    disabled: false
+  - name: brave.videos
+    disabled: false
+  - name: duckduckgo
+    disabled: false
+  - name: duckduckgo images
+    disabled: false
+  - name: duckduckgo news
+    disabled: false
+  - name: duckduckgo videos
+    disabled: false

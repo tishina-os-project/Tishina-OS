@@ -1,0 +1,47 @@
+# Local SearXNG for Tishina Search.
+# Queries stay on this machine. The gateway adds CORS for the browser
+# and does not write access logs.
+#
+#   docker compose up -d
+#   http://localhost:8080/search?q=test&format=json
+
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: tishina-searxng
+    restart: unless-stopped
+    volumes:
+      - ./searxng:/etc/searxng:rw
+    environment:
+      SEARXNG_BASE_URL: "http://localhost:8080/"
+      SEARXNG_SECRET: "tishina-local-7c4e9a2b8d1f6e0a5c3b9d7e4f1a6c82"
+      SEARXNG_LIMITER: "false"
+      SEARXNG_PUBLIC_INSTANCE: "false"
+      SEARXNG_IMAGE_PROXY: "true"
+      SEARXNG_METHOD: "GET"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+    networks:
+      - tishina
+
+  gateway:
+    image: nginx:1.27-alpine
+    container_name: tishina-searxng-gateway
+    restart: unless-stopped
+    depends_on:
+      - searxng
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./nginx/searxng.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - tishina
+
+networks:
+  tishina:
+    driver: bridge
