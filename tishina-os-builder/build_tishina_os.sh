@@ -1,0 +1,730 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 022
+
+readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly WORKSPACE_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
+readonly APP_DIR="${TISHINA_APP_DIR:-${WORKSPACE_DIR}/project}"
+readonly TOR_SIGNING_FINGERPRINT="EF6E286DDA85EA2A4BA7DE684E2C6E8793298290"
+readonly YGGDRASIL_SIGNING_FINGERPRINT="1C5162E133015D81A811239D1840CDAC6011C5EA"
+readonly YGGDRASIL_REPOSITORY="https://neilalexander.s3.dualstack.eu-west-2.amazonaws.com/deb/"
+readonly TOR_DISTRIBUTION="https://dist.torproject.org/torbrowser"
+readonly PORTMASTER_DISTRIBUTION="https://updates.safing.io/latest"
+readonly RELEASE_PUBLIC_KEY="${TISHINA_RELEASE_PUBLIC_KEY:-${SCRIPT_DIR}/release-public-key.asc}"
+readonly WEB_ROOT="/opt/tishina/web"
+readonly SEARCH_ROOT="/opt/tishina/search"
+
+TEMP_DIR="$(mktemp -d)"
+HAD_POLICY_RC=0
+CREATED_POLICY_RC=0
+cleanup() {
+  if [[ "${HAD_POLICY_RC}" -eq 1 ]]; then
+    rm -f -- /usr/sbin/policy-rc.d
+    mv -- "${TEMP_DIR}/policy-rc.d.backup" /usr/sbin/policy-rc.d
+  elif [[ "${CREATED_POLICY_RC}" -eq 1 ]]; then
+    rm -f -- /usr/sbin/policy-rc.d
+  fi
+  rm -rf -- "${TEMP_DIR}"
+}
+trap cleanup EXIT
+
+on_error() {
+  local status=$?
+  printf 'ERROR: build_tishina_os.sh failed at line %s (exit %s).\n' "$1" "$status" >&2
+  exit "$status"
+}
+trap 'on_error "$LINENO"' ERR
+
+die() {
+  printf 'ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+log() {
+  printf '\n==> %s\n' "$*"
+}
+
+[[ ${EUID} -eq 0 ]] || die "Run this script as root inside the Cubic chroot."
+command -v apt-get >/dev/null || die "This script requires an apt-based Linux system."
+command -v systemctl >/dev/null || die "systemd is required."
+command -v systemd-detect-virt >/dev/null || die "systemd-detect-virt is required for the chroot safety check."
+
+if [[ "${TISHINA_ALLOW_HOST_INSTALL:-0}" != "1" ]] &&
+  ! systemd-detect-virt --quiet --chroot; then
+  die "Run inside Cubic's chroot. TISHINA_ALLOW_HOST_INSTALL=1 bypasses this safety check and is not recommended."
+fi
+
+if [[ -e /usr/sbin/policy-rc.d || -L /usr/sbin/policy-rc.d ]]; then
+  cp -a -- /usr/sbin/policy-rc.d "${TEMP_DIR}/policy-rc.d.backup"
+  HAD_POLICY_RC=1
+  rm -f -- /usr/sbin/policy-rc.d
+fi
+CREATED_POLICY_RC=1
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+chmod 0755 /usr/sbin/policy-rc.d
+
+[[ -r /etc/os-release ]] || die "/etc/os-release is missing."
+# shellcheck disable=SC1091
+source /etc/os-release
+case "${ID:-} ${ID_LIKE:-}" in
+  *debian*|*ubuntu*|*linuxmint*) ;;
+  *) die "Unsupported base system. Use Linux Mint or Debian (or a Debian derivative)." ;;
+esac
+
+[[ -s "${APP_DIR}/dist/index.html" ]] ||
+  die "Built web app not found at ${APP_DIR}/dist. Run npm ci && npm run build in the project folder first."
+[[ -f "${APP_DIR}/docker-compose.yml" ]] || die "Missing ${APP_DIR}/docker-compose.yml."
+[[ -f "${APP_DIR}/searxng/settings.yml" ]] || die "Missing ${APP_DIR}/searxng/settings.yml."
+[[ -f "${APP_DIR}/nginx/searxng.conf" ]] || die "Missing ${APP_DIR}/nginx/searxng.conf."
+[[ -s "${RELEASE_PUBLIC_KEY}" ]] ||
+  die "Release public key not found at ${RELEASE_PUBLIC_KEY}. Generate it offline and set TISHINA_RELEASE_PUBLIC_KEY or stage release-public-key.asc beside this script."
+grep -Fq -- "-----BEGIN PGP PUBLIC KEY BLOCK-----" "${RELEASE_PUBLIC_KEY}" ||
+  die "The release key must be an armored public key export."
+if grep -Fq -- "-----BEGIN PGP PRIVATE KEY BLOCK-----" "${RELEASE_PUBLIC_KEY}"; then
+  die "Never stage the release private key in the build workspace."
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+
+log "Installing base tools and desktop components"
+apt-get update
+apt-get install -y --no-install-recommends \
+  ca-certificates curl gnupg jq python3 xz-utils \
+  extrepo ufw systemd-resolved \
+  tor torsocks \
+  nginx docker.io \
+  plymouth plymouth-themes \
+  dconf-cli gnome-themes-extra adwaita-icon-theme
+
+log "Validating the Tishina release verification key"
+gpg --batch --import-options show-only --dry-run --import "${RELEASE_PUBLIC_KEY}" >/dev/null 2>&1 ||
+  die "The release public key is not a valid OpenPGP key."
+RELEASE_KEY_COUNT="$(gpg --batch --with-colons --show-keys "${RELEASE_PUBLIC_KEY}" |
+  awk -F: '$1 == "pub" { count++ } END { print count+0 }')"
+[[ "${RELEASE_KEY_COUNT}" -eq 1 ]] ||
+  die "The release public key file must contain exactly one public key."
+RELEASE_KEY_ED25519_COUNT="$(gpg --batch --with-colons --show-keys "${RELEASE_PUBLIC_KEY}" |
+  awk -F: '$1 == "pub" && $4 == "22" { count++ } END { print count+0 }')"
+[[ "${RELEASE_KEY_ED25519_COUNT}" -eq 1 ]] ||
+  die "The release verification key must be Ed25519."
+
+log "Downloading and installing Safing Portmaster"
+case "$(dpkg --print-architecture)" in
+  amd64|arm64) ;;
+  *) die "Portmaster installer is not configured for architecture $(dpkg --print-architecture)." ;;
+esac
+PORTMASTER_INSTALLER="${TEMP_DIR}/portmaster-installer.deb"
+curl --fail --silent --show-error --location --retry 3 \
+  "${PORTMASTER_DISTRIBUTION}/linux_amd64/packages/portmaster-installer.deb" \
+  --output "${PORTMASTER_INSTALLER}"
+apt-get install -y --no-install-recommends "${PORTMASTER_INSTALLER}"
+[[ -x /opt/safing/portmaster/portmaster-start ]] ||
+  die "Portmaster installer did not provide /opt/safing/portmaster/portmaster-start."
+
+log "Enabling Portmaster tracker filters and preserving UFW inbound policy"
+install -d -m 0755 /opt/safing/portmaster
+PORTMASTER_CONFIG="/opt/safing/portmaster/config.json"
+if [[ -f "${PORTMASTER_CONFIG}" ]]; then
+  jq -e '
+    if (.filter == null or (.filter | type == "object")) then
+      .filter = ((.filter // {}) + {
+        "blockInbound": false,
+        "lists": ["TRAC", "MAL", "BAD", "UNBREAK"],
+        "disableAutoPermit": true
+      })
+    else
+      error("filter configuration must be a JSON object")
+    end
+  ' "${PORTMASTER_CONFIG}" > "${TEMP_DIR}/portmaster-config.json" ||
+    die "Could not safely update the existing Portmaster configuration."
+else
+  cat > "${TEMP_DIR}/portmaster-config.json" <<'PORTMASTER_CONFIG_JSON'
+{
+  "filter": {
+    "blockInbound": false,
+    "lists": ["TRAC", "MAL", "BAD", "UNBREAK"],
+    "disableAutoPermit": true
+  }
+}
+PORTMASTER_CONFIG_JSON
+fi
+install -m 0600 "${TEMP_DIR}/portmaster-config.json" "${PORTMASTER_CONFIG}"
+
+log "Adding the signed Yggdrasil package repository"
+curl --fail --silent --show-error --location \
+  "${YGGDRASIL_REPOSITORY}key.txt" \
+  --output "${TEMP_DIR}/yggdrasil-key.txt"
+gpg --batch --dearmor --yes \
+  --output "${TEMP_DIR}/yggdrasil-keyring.gpg" \
+  "${TEMP_DIR}/yggdrasil-key.txt"
+YGGDRASIL_ACTUAL_FINGERPRINT="$(
+  gpg --show-keys --with-colons "${TEMP_DIR}/yggdrasil-keyring.gpg" |
+    awk -F: '$1 == "fpr" { print $10; exit }'
+)"
+[[ "${YGGDRASIL_ACTUAL_FINGERPRINT}" == "${YGGDRASIL_SIGNING_FINGERPRINT}" ]] ||
+  die "Yggdrasil repository signing-key fingerprint did not match the pinned value."
+install -m 0644 "${TEMP_DIR}/yggdrasil-keyring.gpg" /usr/share/keyrings/yggdrasil-archive-keyring.gpg
+printf 'deb [signed-by=/usr/share/keyrings/yggdrasil-archive-keyring.gpg] %s debian yggdrasil\n' \
+  "${YGGDRASIL_REPOSITORY}" > /etc/apt/sources.list.d/yggdrasil.list
+
+log "Adding LibreWolf's Debian-family repository"
+extrepo enable librewolf
+extrepo update librewolf
+apt-get update
+
+if apt-cache show docker-compose-v2 2>/dev/null | grep -q '^Package: docker-compose-v2$'; then
+  COMPOSE_PACKAGE="docker-compose-v2"
+elif apt-cache show docker-compose-plugin 2>/dev/null | grep -q '^Package: docker-compose-plugin$'; then
+  COMPOSE_PACKAGE="docker-compose-plugin"
+elif apt-cache show docker-compose 2>/dev/null | grep -q '^Package: docker-compose$'; then
+  COMPOSE_PACKAGE="docker-compose"
+else
+  die "No Docker Compose package is available from the configured apt repositories."
+fi
+
+log "Installing Yggdrasil, LibreWolf, and Docker Compose"
+apt-get install -y --no-install-recommends yggdrasil librewolf "${COMPOSE_PACKAGE}"
+
+log "Installing and verifying the current Tor Browser bundle"
+case "$(dpkg --print-architecture)" in
+  amd64) TOR_ARCH="x86_64" ;;
+  arm64) TOR_ARCH="aarch64" ;;
+  *) die "Tor Browser bundles are not configured for architecture $(dpkg --print-architecture)." ;;
+esac
+
+TOR_VERSION="$(
+  curl --fail --silent --show-error --location "${TOR_DISTRIBUTION}/" |
+    grep -oE 'href="[0-9]+\.[0-9]+(\.[0-9]+)?/' |
+    cut -d '"' -f 2 |
+    tr -d '/' |
+    sort -Vu |
+    tail -n 1
+)"
+[[ -n "${TOR_VERSION}" ]] || die "Could not determine the latest stable Tor Browser release."
+
+TOR_ARCHIVE="tor-browser-linux-${TOR_ARCH}-${TOR_VERSION}.tar.xz"
+TOR_URL="${TOR_DISTRIBUTION}/${TOR_VERSION}/${TOR_ARCHIVE}"
+curl --fail --silent --show-error --location --retry 3 \
+  "${TOR_URL}" --output "${TEMP_DIR}/${TOR_ARCHIVE}"
+curl --fail --silent --show-error --location --retry 3 \
+  "${TOR_URL}.asc" --output "${TEMP_DIR}/${TOR_ARCHIVE}.asc"
+curl --fail --silent --show-error --location --retry 3 \
+  "https://keys.openpgp.org/vks/v1/by-fingerprint/${TOR_SIGNING_FINGERPRINT}" \
+  --output "${TEMP_DIR}/tor-browser-signing-key.asc"
+
+TOR_ACTUAL_FINGERPRINT="$(
+  gpg --show-keys --with-colons "${TEMP_DIR}/tor-browser-signing-key.asc" |
+    awk -F: '$1 == "fpr" { print $10; exit }'
+)"
+[[ "${TOR_ACTUAL_FINGERPRINT}" == "${TOR_SIGNING_FINGERPRINT}" ]] ||
+  die "Tor Browser signing-key fingerprint did not match the pinned value."
+
+install -d -m 0700 "${TEMP_DIR}/gnupg"
+gpg --batch --homedir "${TEMP_DIR}/gnupg" --import "${TEMP_DIR}/tor-browser-signing-key.asc" >/dev/null
+TOR_VERIFY_STATUS="$(
+  gpg --batch --homedir "${TEMP_DIR}/gnupg" --status-fd=1 \
+    --verify "${TEMP_DIR}/${TOR_ARCHIVE}.asc" "${TEMP_DIR}/${TOR_ARCHIVE}" 2>&1
+)"
+printf '%s\n' "${TOR_VERIFY_STATUS}" |
+  awk -v expected="${TOR_SIGNING_FINGERPRINT}" \
+    '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && ($3 == expected || $NF == expected) { valid = 1 }
+     END { exit !valid }' ||
+  die "Tor Browser signature verification failed."
+
+tar -xJf "${TEMP_DIR}/${TOR_ARCHIVE}" -C "${TEMP_DIR}"
+[[ -x "${TEMP_DIR}/tor-browser/Browser/start-tor-browser" ]] ||
+  die "The verified Tor Browser archive had an unexpected layout."
+install -d -m 0755 /opt/tishina
+if [[ ! -x "/opt/tishina/tor-browser-${TOR_VERSION}/Browser/start-tor-browser" ]]; then
+  mv "${TEMP_DIR}/tor-browser" "/opt/tishina/tor-browser-${TOR_VERSION}"
+fi
+ln -sfn "tor-browser-${TOR_VERSION}" /opt/tishina/tor-browser
+chown -R root:root "/opt/tishina/tor-browser-${TOR_VERSION}"
+chmod -R go-w "/opt/tishina/tor-browser-${TOR_VERSION}"
+
+cat > /usr/local/bin/tishina-tor-browser <<'TOR_LAUNCHER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+seed="/opt/tishina/tor-browser"
+user_dir="${XDG_DATA_HOME:-${HOME}/.local/share}/tishina/tor-browser"
+if [[ ! -x "${user_dir}/Browser/start-tor-browser" ]]; then
+  install -d -m 0700 "${user_dir}"
+  cp -a "${seed}/." "${user_dir}/"
+fi
+exec "${user_dir}/Browser/start-tor-browser" --detach "$@"
+TOR_LAUNCHER
+chmod 0755 /usr/local/bin/tishina-tor-browser
+
+install -d -m 0755 /usr/share/applications
+cat > /usr/share/applications/tishina-tor-browser.desktop <<'TOR_DESKTOP'
+[Desktop Entry]
+Name=Tor Browser
+Comment=Browse the web privately with Tor
+Exec=/usr/local/bin/tishina-tor-browser %u
+Terminal=false
+Type=Application
+Icon=applications-internet
+Categories=Network;WebBrowser;
+StartupNotify=true
+MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+TOR_DESKTOP
+
+log "Configuring system DNS over TLS with AdGuard DNS"
+install -d -m 0755 /etc/systemd/resolved.conf.d /etc/NetworkManager/conf.d
+cat > /etc/systemd/resolved.conf.d/90-tishina-adguard.conf <<'DNS_CONFIG'
+[Resolve]
+DNS=94.140.14.14#dns.adguard-dns.com 94.140.15.15#dns.adguard-dns.com
+FallbackDNS=
+Domains=~.
+DNSOverTLS=yes
+DNSSEC=allow-downgrade
+DNS_CONFIG
+cat > /etc/NetworkManager/conf.d/90-tishina-resolved.conf <<'NM_CONFIG'
+[main]
+dns=systemd-resolved
+NM_CONFIG
+if [[ -e /etc/resolv.conf && ! -L /etc/resolv.conf ]]; then
+  cp -n /etc/resolv.conf /etc/resolv.conf.tishina-backup
+fi
+ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
+
+log "Preparing UFW defaults without applying firewall rules in the build host"
+install -d -m 0755 /etc/ufw
+set_ufw_enabled() {
+  local value=$1
+  if grep -q '^ENABLED=' /etc/ufw/ufw.conf; then
+    sed -i "s/^ENABLED=.*/ENABLED=${value}/" /etc/ufw/ufw.conf
+  else
+    printf 'ENABLED=%s\n' "${value}" >> /etc/ufw/ufw.conf
+  fi
+}
+if [[ -f /etc/ufw/ufw.conf ]]; then
+  set_ufw_enabled no
+else
+  printf 'ENABLED=no\n' > /etc/ufw/ufw.conf
+fi
+if [[ -f /etc/default/ufw ]]; then
+  sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
+fi
+ufw default deny incoming
+ufw default allow outgoing
+ufw default allow routed
+ufw allow out to 94.140.14.14 port 853 proto tcp comment 'AdGuard DNS over TLS'
+ufw allow out to 94.140.15.15 port 853 proto tcp comment 'AdGuard DNS over TLS'
+ufw deny out 53 comment 'Block unencrypted DNS'
+ufw deny out 853 comment 'Block unapproved DNS over TLS'
+set_ufw_enabled yes
+
+install -d -m 0755 /etc/systemd/system/portmaster.service.d
+cat > /etc/systemd/system/portmaster.service.d/90-tishina-ufw.conf <<'PORTMASTER_UFW_ORDER'
+[Unit]
+Wants=ufw.service
+After=ufw.service
+PORTMASTER_UFW_ORDER
+
+log "Installing Tishina Search and configuring Docker auto-start"
+install -d -m 0755 "${WEB_ROOT}" "${SEARCH_ROOT}"
+install -d -m 0755 /usr/share/tishina
+install -m 0644 "${RELEASE_PUBLIC_KEY}" /usr/share/tishina/release-public-key.asc
+cp -a "${APP_DIR}/dist/." "${WEB_ROOT}/"
+cp -a "${APP_DIR}/docker-compose.yml" "${SEARCH_ROOT}/docker-compose.yml"
+cp -a "${APP_DIR}/searxng" "${SEARCH_ROOT}/searxng"
+cp -a "${APP_DIR}/nginx" "${SEARCH_ROOT}/nginx"
+chown -R root:root /opt/tishina
+chmod -R go-w /opt/tishina
+
+cat > /etc/nginx/sites-available/tishina-app <<'NGINX_SITE'
+server {
+    listen 127.0.0.1:4173;
+    server_name localhost;
+    root /opt/tishina/web;
+    index index.html;
+
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+NGINX_SITE
+ln -sfn /etc/nginx/sites-available/tishina-app /etc/nginx/sites-enabled/tishina-app
+nginx -t
+
+cat > /usr/local/sbin/tishina-search-compose <<'COMPOSE_RUNNER'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+cd /opt/tishina/search
+if docker compose version >/dev/null 2>&1; then
+  exec docker compose -f docker-compose.yml "$@"
+elif command -v docker-compose >/dev/null 2>&1; then
+  exec docker-compose -f docker-compose.yml "$@"
+fi
+printf 'Docker Compose is not installed.\n' >&2
+exit 127
+COMPOSE_RUNNER
+chmod 0755 /usr/local/sbin/tishina-search-compose
+
+cat > /etc/systemd/system/tishina-search.service <<'SEARCH_UNIT'
+[Unit]
+Description=Tishina local SearXNG search services
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/tishina/search
+ExecStart=/usr/local/sbin/tishina-search-compose up -d
+ExecStop=/usr/local/sbin/tishina-search-compose down
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
+SEARCH_UNIT
+
+if docker compose version >/dev/null 2>&1; then
+  docker compose -f "${SEARCH_ROOT}/docker-compose.yml" config >/dev/null
+elif command -v docker-compose >/dev/null 2>&1; then
+  docker-compose -f "${SEARCH_ROOT}/docker-compose.yml" config >/dev/null
+else
+  die "Docker Compose could not be invoked for configuration validation."
+fi
+
+log "Configuring the LibreWolf homepage"
+install -d -m 0755 /usr/lib/librewolf/distribution
+cat > /usr/lib/librewolf/distribution/policies.json <<'LIBREWOLF_POLICY'
+{
+  "policies": {
+    "Homepage": {
+      "URL": "http://127.0.0.1:4173/",
+      "StartPage": "homepage",
+      "Locked": false
+    },
+    "OverrideFirstRunPage": "",
+    "DisableTelemetry": true
+  }
+}
+LIBREWOLF_POLICY
+
+log "Configuring Tor daemon for explicit per-app use"
+install -d -m 0755 /etc/tor/torrc.d
+if ! grep -Fqx 'Include /etc/tor/torrc.d/*.conf' /etc/tor/torrc; then
+  printf '\nInclude /etc/tor/torrc.d/*.conf\n' >> /etc/tor/torrc
+fi
+cat > /etc/tor/torrc.d/90-tishina.conf <<'TOR_CONFIG'
+SocksPort 127.0.0.1:9050 IsolateSOCKSAuth
+TOR_CONFIG
+
+log "Installing per-device Yggdrasil identity and private-mesh enrollment"
+YGGDRASIL_VERSION="$(
+  yggdrasil -version 2>&1 |
+    grep -oE '[0-9]+\.[0-9]+\.[0-9]+' |
+    head -n 1
+)"
+[[ -n "${YGGDRASIL_VERSION}" ]] || die "Could not determine the installed Yggdrasil version."
+dpkg --compare-versions "${YGGDRASIL_VERSION}" ge 0.5.14 ||
+  die "Yggdrasil ${YGGDRASIL_VERSION} is too old for GroupPassword; install 0.5.14 or newer."
+
+cat > /usr/local/sbin/tishina-yggdrasil-init <<'YGG_INIT'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+config="/etc/yggdrasil.conf"
+if [[ -s "${config}" ]]; then
+  exit 0
+fi
+temporary="$(mktemp /etc/yggdrasil.conf.XXXXXX)"
+trap 'rm -f -- "$temporary"' EXIT
+yggdrasil -genconf -json |
+  jq '
+    .Peers = []
+    | .Listen = []
+    | .MulticastInterfaces = []
+    | .GroupPassword = ""
+    | .NodeInfoPrivacy = true
+  ' > "${temporary}"
+chmod 0600 "${temporary}"
+mv -f -- "${temporary}" "${config}"
+trap - EXIT
+YGG_INIT
+chmod 0750 /usr/local/sbin/tishina-yggdrasil-init
+
+cat > /usr/local/sbin/tishina-mesh-enroll <<'MESH_ENROLL'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+die() {
+  printf 'ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+[[ ${EUID} -eq 0 ]] || die "Run with sudo: sudo tishina-mesh-enroll"
+if ! command -v systemd-detect-virt >/dev/null ||
+  systemd-detect-virt --quiet --chroot; then
+  die "Run this enrollment command after booting the installed system, not inside a build chroot."
+fi
+
+version="$(yggdrasil -version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)"
+[[ -n "${version}" ]] && dpkg --compare-versions "${version}" ge 0.5.14 ||
+  die "Yggdrasil 0.5.14 or newer is required for private GroupPassword networks."
+
+config="/etc/yggdrasil.conf"
+[[ -s "${config}" ]] || /usr/local/sbin/tishina-yggdrasil-init
+temporary_dir="$(mktemp -d)"
+trap 'rm -rf -- "$temporary_dir"' EXIT
+password_file="${temporary_dir}/group-password"
+peer_file="${temporary_dir}/peers"
+key_file="${temporary_dir}/allowed-keys"
+: > "${peer_file}"
+: > "${key_file}"
+
+read -r -s -p "Private mesh group password (at least 32 non-space characters): " password
+printf '\n'
+read -r -s -p "Confirm group password: " password_confirm
+printf '\n'
+[[ "${password}" == "${password_confirm}" ]] || die "The passwords did not match."
+[[ ${#password} -ge 32 && ! "${password}" =~ [[:space:]] ]] ||
+  die "Use at least 32 characters without whitespace."
+printf '%s' "${password}" > "${password_file}"
+unset password password_confirm
+
+printf 'Enter each outbound TLS/QUIC peer URI with its pinned 64-hex public key.\n'
+printf 'Format: tls://peer.example:12345?key=<64-hex-key>\n'
+while true; do
+  read -r -p "Peer URI (blank when finished): " peer_uri
+  [[ -z "${peer_uri}" ]] && break
+  [[ "${peer_uri}" =~ ^(tls|quic)://[^[:space:]?]+:[0-9]+\?key=[0-9A-Fa-f]{64}$ ]] ||
+    die "Peer URI must use tls:// or quic:// and include ?key=<64-hex-public-key>."
+  printf '%s\n' "${peer_uri}" >> "${peer_file}"
+done
+[[ -s "${peer_file}" ]] || die "Add at least one pinned outbound peer."
+
+read -r -p "Accept inbound TLS peerings on port 12345 (requires pinned peer keys)? [y/N] " inbound
+if [[ "${inbound}" =~ ^[Yy]$ ]]; then
+  printf 'Enter each authorized remote Yggdrasil public key (64 hex characters).\n'
+  while true; do
+    read -r -p "Allowed public key (blank when finished): " public_key
+    [[ -z "${public_key}" ]] && break
+    [[ "${public_key}" =~ ^[0-9A-Fa-f]{64}$ ]] ||
+      die "A Yggdrasil public key must be exactly 64 hexadecimal characters."
+    printf '%s\n' "${public_key,,}" >> "${key_file}"
+  done
+  [[ -s "${key_file}" ]] || die "Inbound peering requires at least one allowed public key."
+  listen_json='["tls://[::]:12345"]'
+else
+  listen_json='[]'
+fi
+
+peer_json="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${peer_file}")"
+key_json="$(jq -Rsc 'split("\n") | map(select(length > 0))' "${key_file}")"
+backup="${temporary_dir}/yggdrasil.conf.backup"
+cp -p "${config}" "${backup}"
+new_config="${temporary_dir}/yggdrasil.conf"
+jq \
+  --argjson peers "${peer_json}" \
+  --argjson allowed "${key_json}" \
+  --argjson listen "${listen_json}" \
+  --rawfile group "${password_file}" \
+  '
+    .Peers = $peers
+    | .AllowedPublicKeys = $allowed
+    | .Listen = $listen
+    | .MulticastInterfaces = []
+    | .GroupPassword = ($group | rtrimstr("\n"))
+    | .NodeInfoPrivacy = true
+  ' "${config}" > "${new_config}"
+yggdrasil -normaliseconf -useconffile "${new_config}" >/dev/null ||
+  die "Yggdrasil rejected the generated configuration."
+install -m 0600 "${new_config}" "${config}"
+
+firewall_opened=0
+if [[ "${inbound}" =~ ^[Yy]$ ]]; then
+  if ! ufw status | grep -q '^Status: active'; then
+    install -m 0600 "${backup}" "${config}"
+    die "UFW is not active; refusing to open the peer listener."
+  fi
+  ufw allow in 12345/tcp comment 'Tishina Yggdrasil peer listener'
+  firewall_opened=1
+fi
+
+if ! systemctl enable --now yggdrasil.service; then
+  install -m 0600 "${backup}" "${config}"
+  if [[ "${firewall_opened}" -eq 1 ]]; then
+    ufw delete allow in 12345/tcp || true
+  fi
+  die "Yggdrasil failed to start; the previous configuration was restored."
+fi
+
+printf '\nPrivate mesh configured. Share this node public key with authorized peers using a trusted channel.\n'
+yggdrasilctl getSelf
+MESH_ENROLL
+chmod 0750 /usr/local/sbin/tishina-mesh-enroll
+
+cat > /etc/systemd/system/tishina-yggdrasil-init.service <<'YGG_UNIT'
+[Unit]
+Description=Generate this device's Yggdrasil identity
+Before=yggdrasil.service
+ConditionPathExists=!/etc/yggdrasil.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tishina-yggdrasil-init
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+YGG_UNIT
+rm -f /etc/yggdrasil.conf
+
+log "Applying Tishina OS branding and dark desktop defaults"
+python3 - /etc/os-release <<'PY'
+import os
+import re
+import sys
+import tempfile
+
+path = os.path.realpath(sys.argv[1])
+with open(path, encoding="utf-8") as source:
+    lines = source.readlines()
+
+values = {
+    "NAME": '"Tishina OS"',
+    "PRETTY_NAME": '"Tishina OS"',
+    "TISHINA_CREATOR": '"Georgi Penchev"',
+}
+for key, value in values.items():
+    pattern = re.compile(rf"^{key}=")
+    for index, line in enumerate(lines):
+        if pattern.match(line):
+            lines[index] = f"{key}={value}\n"
+            break
+    else:
+        lines.append(f"{key}={value}\n")
+
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".os-release.")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        target.writelines(lines)
+    os.chmod(temporary, os.stat(path).st_mode & 0o777)
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PY
+printf 'Tishina OS\n' > /etc/issue
+
+install -d -m 0755 /usr/share/backgrounds/tishina
+cat > /usr/share/backgrounds/tishina/obsidian.svg <<'WALLPAPER'
+<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#080c12"/>
+      <stop offset="1" stop-color="#17212b"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#164e63" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#164e63" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#background)"/>
+  <ellipse cx="1450" cy="400" rx="700" ry="600" fill="url(#glow)"/>
+  <text x="160" y="790" fill="#e2e8f0" font-family="sans-serif" font-size="54" letter-spacing="10">TISHINA OS</text>
+</svg>
+WALLPAPER
+
+install -d -m 0755 /etc/dconf/profile /etc/dconf/db/local.d
+if [[ ! -f /etc/dconf/profile/user ]]; then
+  printf 'user-db:user\nsystem-db:local\n' > /etc/dconf/profile/user
+elif ! grep -Fqx 'system-db:local' /etc/dconf/profile/user; then
+  printf '\nsystem-db:local\n' >> /etc/dconf/profile/user
+fi
+cat > /etc/dconf/db/local.d/90-tishina <<'DCONF_DEFAULTS'
+[org/gnome/desktop/interface]
+gtk-theme='Adwaita-dark'
+icon-theme='Adwaita'
+color-scheme='prefer-dark'
+
+[org/gnome/desktop/background]
+picture-uri='file:///usr/share/backgrounds/tishina/obsidian.svg'
+picture-uri-dark='file:///usr/share/backgrounds/tishina/obsidian.svg'
+
+[org/cinnamon/desktop/interface]
+gtk-theme='Adwaita-dark'
+icon-theme='Adwaita'
+
+[org/cinnamon/desktop/wm/preferences]
+theme='Adwaita-dark'
+
+[org/cinnamon/desktop/background]
+picture-uri='file:///usr/share/backgrounds/tishina/obsidian.svg'
+DCONF_DEFAULTS
+dconf update
+
+python3 - /etc/default/grub <<'PY'
+import os
+import shlex
+import sys
+import tempfile
+
+path = sys.argv[1]
+with open(path, encoding="utf-8") as source:
+    lines = source.readlines()
+
+for index, line in enumerate(lines):
+    stripped = line.lstrip()
+    if not stripped.startswith("GRUB_CMDLINE_LINUX_DEFAULT="):
+        continue
+    raw_value = stripped.split("=", 1)[1].strip()
+    values = shlex.split(raw_value)
+    options = shlex.split(values[0]) if values else []
+    for option in ("quiet", "splash"):
+        if option not in options:
+            options.append(option)
+    lines[index] = f"GRUB_CMDLINE_LINUX_DEFAULT={shlex.quote(' '.join(options))}\n"
+    break
+else:
+    lines.append("GRUB_CMDLINE_LINUX_DEFAULT='quiet splash'\n")
+
+fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".grub.")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as target:
+        target.writelines(lines)
+    os.chmod(temporary, os.stat(path).st_mode & 0o777)
+    os.replace(temporary, path)
+finally:
+    if os.path.exists(temporary):
+        os.unlink(temporary)
+PY
+if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+  plymouth-set-default-theme spinner
+fi
+if command -v update-initramfs >/dev/null 2>&1; then
+  update-initramfs -u -k all || printf 'WARNING: initramfs update will need review in Cubic.\n' >&2
+fi
+
+log "Enabling services for the installed system"
+systemctl --root=/ enable systemd-resolved.service
+systemctl --root=/ enable ufw.service
+systemctl --root=/ enable docker.service
+systemctl --root=/ enable nginx.service
+systemctl --root=/ enable tishina-search.service
+systemctl --root=/ enable tor@default.service
+systemctl --root=/ enable portmaster.service
+systemctl --root=/ enable tishina-yggdrasil-init.service
+systemctl --root=/ disable yggdrasil.service || true
+
+cat <<'FINISHED'
+
+Tishina OS base configuration is staged.
+
+After installation:
+  1. Run: sudo tishina-mesh-enroll
+     The ISO contains no shared mesh password or Yggdrasil private identity.
+  2. Open LibreWolf; its homepage is http://127.0.0.1:4173/.
+  3. Check services with: systemctl status tishina-search tor@default systemd-resolved ufw portmaster
+
+Tor daemon apps must opt in, for example: torsocks curl https://check.torproject.org/
+Mesh enrollment requires the same secret and verified peer public keys on authorized nodes.
+FINISHED
