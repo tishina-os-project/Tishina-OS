@@ -35,9 +35,17 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const handles = useMemo(() => contacts.map((contact) => contact.handle), [contacts]);
-  const { rooms, send } = useSealedRooms(handles);
+  const { rooms, send, wipe, wipeAll } = useSealedRooms(handles);
   const selectedContact = contacts.find((contact) => contact.handle === selectedHandle);
   const selectedRoom = selectedHandle ? rooms[selectedHandle] : undefined;
+
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      void wipeAll().catch(() => undefined);
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [wipeAll]);
 
   useEffect(() => {
     if (!selectedHandle) return;
@@ -46,9 +54,18 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
 
   useEffect(() => {
     for (const contact of contacts) {
-      const lines = rooms[contact.handle]?.lines ?? [];
+      const room = rooms[contact.handle];
+      const lines = room?.lines ?? [];
       const lastLine = lines[lines.length - 1];
       const previousId = previousLineIds.current[contact.handle];
+
+      if (room?.wipeNotice) {
+        setUnread((current) => (
+          current[contact.handle]
+            ? { ...current, [contact.handle]: 0 }
+            : current
+        ));
+      }
 
       if (lastLine && lastLine.id !== previousId && lastLine.from === 'them') {
         if (selectedHandle !== contact.handle) {
@@ -126,17 +143,11 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
   };
 
   const wipeSession = () => {
-    setContacts([]);
-    setSelectedHandle('');
-    setDisplayName('You');
-    setDraft('');
+    if (!selectedHandle) return;
     setSendError(null);
-    setAddError(null);
-    setUnread({});
-    setAddOpen(false);
-    setNickname('');
-    setRoomCode('');
-    previousLineIds.current = {};
+    void wipe(selectedHandle).catch((cause) => {
+      setSendError(cause instanceof Error ? cause.message : 'The wipe could not be shared.');
+    });
   };
 
   const statusLabel =
@@ -287,6 +298,11 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
               )}
 
               <div className="transcript" aria-live="polite">
+                {selectedRoom?.wipeNotice && (
+                  <p className="wipe-confirmation" role="status">
+                    Chat wiped for both participants · Connection remains active
+                  </p>
+                )}
                 {!selectedRoom?.lines.length && (
                   <p className="empty-transcript">
                     {selectedRoom?.status === 'sealed'

@@ -956,6 +956,17 @@ a {
   text-align: center;
 }
 
+.wipe-confirmation {
+  align-self: center;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
 .composer {
   display: flex;
   gap: 8px;

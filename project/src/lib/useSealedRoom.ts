@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinRoom } from 'trystero';
 import {
+  deriveControlKey,
   deriveMessageKey,
   exportPublicKey,
   generateExchangeKey,
@@ -8,7 +9,9 @@ import {
   open,
   safetyNumber,
   seal,
+  signControl,
   type SealedBox,
+  verifyControl,
 } from '@/lib/crypto';
 import { compactHandle, roomIdForHandle } from '@/lib/handle';
 
@@ -27,15 +30,31 @@ export interface SealedRoomState {
   lines: ChatLine[];
   safety: string | null;
   latency: number | null;
+  wipeNotice: boolean;
 }
 
-interface InnerMessage {
+interface ChatMessage {
+  kind: 'MESSAGE';
   n: number;
   text: string;
 }
 
+interface WipeRoomControl {
+  kind: 'WIPE_ROOM';
+  n: number;
+  signature: string;
+}
+
+interface IncomingPayload {
+  kind?: string;
+  n?: number;
+  text?: string;
+  signature?: string;
+}
+
 interface RoomSession {
   key: CryptoKey;
+  controlKey: CryptoKey;
   peer: string;
   send: (box: SealedBox, options?: { target?: string }) => Promise<void>;
   counter: number;
@@ -47,6 +66,7 @@ const EMPTY_ROOM: SealedRoomState = {
   lines: [],
   safety: null,
   latency: null,
+  wipeNotice: false,
 };
 
 function isBox(value: unknown): value is SealedBox {
@@ -60,6 +80,7 @@ export function useSealedRooms(handles: string[]) {
   const [rooms, setRooms] = useState<Record<string, SealedRoomState>>({});
   const sessionsRef = useRef<Record<string, RoomSession>>({});
   const roomRefs = useRef<Record<string, { leave: () => Promise<void> }>>({});
+  const wipeNoticeTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   const updateRoom = useCallback(
     (handle: string, patch: Partial<SealedRoomState>) => {
@@ -78,6 +99,23 @@ export function useSealedRooms(handles: string[]) {
     });
   }, []);
 
+  const clearWipeNotice = useCallback((handle: string) => {
+    const timer = wipeNoticeTimersRef.current[handle];
+    if (timer) clearTimeout(timer);
+    delete wipeNoticeTimersRef.current[handle];
+    updateRoom(handle, { wipeNotice: false });
+  }, [updateRoom]);
+
+  const showWipeNotice = useCallback((handle: string) => {
+    const timer = wipeNoticeTimersRef.current[handle];
+    if (timer) clearTimeout(timer);
+    updateRoom(handle, { wipeNotice: true });
+    wipeNoticeTimersRef.current[handle] = setTimeout(() => {
+      delete wipeNoticeTimersRef.current[handle];
+      updateRoom(handle, { wipeNotice: false });
+    }, 5000);
+  }, [updateRoom]);
+
   useEffect(() => {
     const activeHandles = handlesKey ? handlesKey.split('\0') : [];
     let cancelled = false;
@@ -92,6 +130,7 @@ export function useSealedRooms(handles: string[]) {
       const start = async () => {
         let peer: string | null = null;
         let key: CryptoKey | null = null;
+        let controlKey: CryptoKey | null = null;
         const seen = new Set<number>();
         const announced = new Set<string>();
 
@@ -142,11 +181,14 @@ export function useSealedRooms(handles: string[]) {
             try {
               const remote = await importPublicKey(encoded);
               const aes = await deriveMessageKey(pair.privateKey, remote);
+              const control = await deriveControlKey(pair.privateKey, remote);
               if (cancelled) return;
               peer = userId;
               key = aes;
+              controlKey = control;
               sessionsRef.current[handle] = {
                 key: aes,
+                controlKey: control,
                 peer: userId,
                 send: (payload, options) => box.send(payload, options),
                 counter: 0,
@@ -176,15 +218,39 @@ export function useSealedRooms(handles: string[]) {
           box.onMessage((data, context) => {
             void (async () => {
               if (cancelled) return;
-              if (!key || !isBox(data)) return;
+              if (!key || !controlKey || !isBox(data)) return;
               if (peer && context.userId !== peer) return;
               try {
                 const clear = await open(key, data);
                 if (cancelled) return;
-                const inner = JSON.parse(clear) as InnerMessage;
-                if (typeof inner.n !== 'number' || typeof inner.text !== 'string') return;
+                const inner = JSON.parse(clear) as IncomingPayload;
+                if (
+                  typeof inner.n !== 'number'
+                  || !Number.isSafeInteger(inner.n)
+                  || inner.n < 1
+                ) return;
                 if (seen.has(inner.n)) return;
+
+                if (inner.kind === 'WIPE_ROOM') {
+                  if (typeof inner.signature !== 'string') return;
+                  const valid = await verifyControl(
+                    controlKey,
+                    `WIPE_ROOM:${inner.n}`,
+                    inner.signature,
+                  );
+                  if (!valid || cancelled) return;
+                  seen.add(inner.n);
+                  updateRoom(handle, { lines: [] });
+                  showWipeNotice(handle);
+                  return;
+                }
+
+                if (
+                  (inner.kind !== 'MESSAGE' && inner.kind !== undefined)
+                  || typeof inner.text !== 'string'
+                ) return;
                 seen.add(inner.n);
+                clearWipeNotice(handle);
                 pushLine(handle, {
                   id: `${context.userId}:${inner.n}`,
                   from: 'them',
@@ -216,6 +282,7 @@ export function useSealedRooms(handles: string[]) {
             if (peer && userId !== peer) return;
             peer = null;
             key = null;
+            controlKey = null;
             delete sessionsRef.current[handle];
             announced.delete(userId);
             updateRoom(handle, {
@@ -273,8 +340,10 @@ export function useSealedRooms(handles: string[]) {
       sessionsRef.current = {};
       for (const room of Object.values(roomRefs.current)) void room.leave();
       roomRefs.current = {};
+      for (const timer of Object.values(wipeNoticeTimersRef.current)) clearTimeout(timer);
+      wipeNoticeTimersRef.current = {};
     };
-  }, [handlesKey, pushLine, updateRoom]);
+  }, [clearWipeNotice, handlesKey, pushLine, showWipeNotice, updateRoom]);
 
   const send = useCallback(async (handle: string, text: string) => {
     const body = text.trim();
@@ -284,15 +353,49 @@ export function useSealedRooms(handles: string[]) {
       throw new Error('The peer connection is no longer ready. Reconnect before sending.');
     }
     const n = ++session.counter;
-    const payload = await seal(session.key, JSON.stringify({ n, text: body } satisfies InnerMessage));
+    const payload = await seal(
+      session.key,
+      JSON.stringify({ kind: 'MESSAGE', n, text: body } satisfies ChatMessage),
+    );
     await session.send(payload, { target: session.peer });
+    clearWipeNotice(handle);
     pushLine(handle, {
       id: `me:${n}`,
       from: 'me',
       text: body,
       time: Date.now(),
     });
-  }, [pushLine]);
+  }, [clearWipeNotice, pushLine]);
 
-  return { rooms, send };
+  const wipe = useCallback(async (handle: string) => {
+    updateRoom(handle, { lines: [], wipeNotice: false, error: null });
+    const session = sessionsRef.current[handle];
+    if (!session) {
+      const error = new Error('The peer connection is no longer ready, so the wipe could not be shared.');
+      updateRoom(handle, { error: error.message });
+      throw error;
+    }
+
+    try {
+      const n = ++session.counter;
+      const signature = await signControl(session.controlKey, `WIPE_ROOM:${n}`);
+      const payload = await seal(
+        session.key,
+        JSON.stringify({ kind: 'WIPE_ROOM', n, signature } satisfies WipeRoomControl),
+      );
+      await session.send(payload, { target: session.peer });
+      showWipeNotice(handle);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'The wipe signal could not be sent.';
+      updateRoom(handle, { error: message });
+      throw cause;
+    }
+  }, [showWipeNotice, updateRoom]);
+
+  const wipeAll = useCallback(async () => {
+    const activeHandles = Object.keys(sessionsRef.current);
+    await Promise.all(activeHandles.map((handle) => wipe(handle)));
+  }, [wipe]);
+
+  return { rooms, send, wipe, wipeAll };
 }

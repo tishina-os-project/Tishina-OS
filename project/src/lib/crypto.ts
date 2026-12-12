@@ -50,6 +50,33 @@ export async function deriveMessageKey(
   );
 }
 
+export async function deriveControlKey(
+  privateKey: CryptoKey,
+  publicKey: CryptoKey,
+): Promise<CryptoKey> {
+  const bits = await crypto.subtle.deriveBits({ name: 'ECDH', public: publicKey }, privateKey, 256);
+  return crypto.subtle.importKey(
+    'raw',
+    bits,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign', 'verify'],
+  );
+}
+
+export async function signControl(key: CryptoKey, message: string): Promise<string> {
+  const signature = await crypto.subtle.sign('HMAC', key, text.encode(message));
+  return bytesToB64(new Uint8Array(signature));
+}
+
+export async function verifyControl(
+  key: CryptoKey,
+  message: string,
+  signature: string,
+): Promise<boolean> {
+  return crypto.subtle.verify('HMAC', key, b64ToBytes(signature), text.encode(message));
+}
+
 export interface SealedBox {
   iv: string;
   ct: string;
