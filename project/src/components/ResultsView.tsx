@@ -2,78 +2,36 @@ import { useEffect, useRef, useState } from 'react';
 import { Image, Newspaper, Play, Search } from 'lucide-react';
 import HeaderTools from '@/components/HeaderTools';
 import Wordmark from '@/components/Wordmark';
+import { useLanguage } from '@/i18n';
 import { searchHref, type Category } from '@/router';
 import {
   breadcrumb,
-  faviconUrl,
   hostnameOf,
-  imageProxyUrl,
   searchWeb,
+  SearchEngineError,
   type SearchHit,
   type SearchPayload,
 } from '@/lib/searxng';
 import { toDirectUrl } from '@/lib/directUrl';
 
-const TABS: { id: Category; label: string; icon?: typeof Image }[] = [
-  { id: 'general', label: 'All' },
-  { id: 'images', label: 'Images', icon: Image },
-  { id: 'news', label: 'News', icon: Newspaper },
-  { id: 'videos', label: 'Videos', icon: Play },
+const TABS: { id: Category; label: 'all' | 'images' | 'news' | 'videos'; icon?: typeof Image }[] = [
+  { id: 'general', label: 'all' },
+  { id: 'images', label: 'images', icon: Image },
+  { id: 'news', label: 'news', icon: Newspaper },
+  { id: 'videos', label: 'videos', icon: Play },
 ];
 
-function ProxiedImage({ source, alt }: { source: string | null; alt: string }) {
-  const [src, setSrc] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    setSrc(null);
-    if (source) {
-      void imageProxyUrl(source).then((url) => {
-        if (active) setSrc(url);
-      }).catch(() => {
-        if (active) setSrc(null);
-      });
-    }
-    return () => {
-      active = false;
-    };
-  }, [source]);
-
-  if (!src) return <div className="image-placeholder" aria-hidden="true" />;
-  return <img src={src} alt={alt} loading="lazy" referrerPolicy="no-referrer" />;
+function PrivateImagePlaceholder() {
+  const { t } = useLanguage();
+  return <div className="image-placeholder">{t('imagePrivacyPlaceholder')}</div>;
 }
 
 function ResultFavicon({ hostname }: { hostname: string }) {
-  const [src, setSrc] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void faviconUrl(hostname).then((url) => {
-      if (active) setSrc(url);
-    }).catch(() => {
-      if (active) setSrc(null);
-    });
-    return () => {
-      active = false;
-    };
-  }, [hostname]);
-
-  if (!src) {
-    return <span className="favicon-fallback" aria-hidden="true">{hostname.charAt(0).toUpperCase()}</span>;
-  }
-  return (
-    <img
-      className="favicon"
-      src={src}
-      alt=""
-      loading="lazy"
-      referrerPolicy="no-referrer"
-      onError={() => setSrc(null)}
-    />
-  );
+  return <span className="favicon-fallback" aria-hidden="true">{hostname.charAt(0).toUpperCase()}</span>;
 }
 
 function WebResult({ hit }: { hit: SearchHit }) {
+  const { t } = useLanguage();
   const hostname = hostnameOf(hit.url);
   return (
     <article className="result">
@@ -88,7 +46,7 @@ function WebResult({ hit }: { hit: SearchHit }) {
         {hit.title}
       </a>
       {hit.publishedDate && <div className="news-date">{hit.publishedDate}</div>}
-      <p className="snippet">{hit.content || 'No description available.'}</p>
+      <p className="snippet">{hit.content || t('noDescription')}</p>
     </article>
   );
 }
@@ -96,7 +54,7 @@ function WebResult({ hit }: { hit: SearchHit }) {
 function ImageResult({ hit }: { hit: SearchHit }) {
   return (
     <a className="image-card" href={hit.url} target="_blank" rel="noreferrer nofollow" referrerPolicy="no-referrer">
-      <ProxiedImage source={hit.imgSrc || hit.thumbnail} alt={hit.title} />
+      <PrivateImagePlaceholder />
       <p>{hit.title}</p>
       <small>{hostnameOf(hit.url)}</small>
     </a>
@@ -104,17 +62,18 @@ function ImageResult({ hit }: { hit: SearchHit }) {
 }
 
 function VideoResult({ hit }: { hit: SearchHit }) {
+  const { t } = useLanguage();
   return (
     <article className="video-card">
       <a className="video-thumb" href={hit.url} target="_blank" rel="noreferrer nofollow" referrerPolicy="no-referrer">
-        <ProxiedImage source={hit.thumbnail || hit.imgSrc} alt="" />
+        <PrivateImagePlaceholder />
         {hit.length && <span className="video-length">{hit.length}</span>}
       </a>
       <div>
         <a className="result-title" href={hit.url} target="_blank" rel="noreferrer nofollow" referrerPolicy="no-referrer">
           {hit.title}
         </a>
-        <p className="snippet">{hit.content || 'No description available.'}</p>
+        <p className="snippet">{hit.content || t('noDescription')}</p>
         <p className="news-date">{hostnameOf(hit.url)}</p>
       </div>
     </article>
@@ -142,6 +101,7 @@ export default function ResultsView({
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const { t } = useLanguage();
 
   useEffect(() => setTerm(query), [query]);
 
@@ -154,13 +114,21 @@ export default function ResultsView({
       .then(setPayload)
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
-        setError(cause instanceof Error ? cause.message : 'Search failed unexpectedly.');
+        if (cause instanceof SearchEngineError) {
+          setError(cause.code === 'offline'
+            ? t('engineUnavailable')
+            : cause.code === 'http'
+              ? t('engineHttpError')
+              : t('engineInvalidResponse'));
+          return;
+        }
+        setError(t('engineInvalidResponse'));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [query, category, page, retry]);
+  }, [query, category, page, retry, t]);
 
   useEffect(() => {
     if (!lucky || loading || !payload?.results[0]) return;
@@ -195,20 +163,20 @@ export default function ResultsView({
           <div className="search-pill">
             <input
               ref={inputRef}
-              aria-label="Search"
+              aria-label={t('searchLabel')}
               type="search"
               value={term}
               onChange={(event) => setTerm(event.target.value)}
               spellCheck={false}
               autoComplete="off"
             />
-            <button type="submit" className="search-icon-btn" aria-label="Submit search">
+            <button type="submit" className="search-icon-btn" aria-label={t('submitSearch')}>
               <Search size={18} />
             </button>
           </div>
         </form>
         <HeaderTools actionLabel="Bezglas Chat" onAction={onOpenChat} />
-        <nav className="tabs" role="tablist" aria-label="Search categories">
+        <nav className="tabs" role="tablist" aria-label={t('searchCategories')}>
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -218,7 +186,7 @@ export default function ResultsView({
               onClick={() => navigateCategory(id)}
             >
               {Icon && <Icon aria-hidden="true" />}
-              {label}
+              {t(label)}
             </button>
           ))}
         </nav>
@@ -227,26 +195,29 @@ export default function ResultsView({
       <main className={`results-column ${category === 'images' || category === 'videos' ? 'results-column-wide' : ''}`}>
         <p className="results-meta">
           {loading
-            ? 'Searching your local SearXNG instance…'
+            ? t('searching')
             : payload
-              ? `About ${payload.results.length} results (${(payload.elapsedMs / 1000).toFixed(2)} seconds)`
-              : 'Search results'}
+              ? t('resultsCount', {
+                count: payload.results.length,
+                seconds: (payload.elapsedMs / 1000).toFixed(2),
+              })
+              : t('searchResults')}
         </p>
 
         {error && (
           <section className="notice" role="alert">
-            <h2>Local search is unavailable</h2>
+            <h2>{t('localSearchUnavailable')}</h2>
             <p>{error}</p>
-            <p>Start SearXNG from the project folder, then retry:</p>
-            <pre><code>docker compose up -d</code></pre>
+            <p>{t('searchStartHint')}</p>
+            <pre><code>{'npm run prepare-search\n'}docker compose up -d</code></pre>
             <button className="gbtn" type="button" onClick={() => setRetry((current) => current + 1)}>
-              Retry search
+              {t('retry')}
             </button>
           </section>
         )}
 
         {loading && (
-          <div aria-label="Loading search results" aria-busy="true">
+          <div aria-label={t('loading')} aria-busy="true">
             {[0, 1, 2, 3].map((item) => (
               <div className="skel-block" key={item}>
                 <div className="skel mid" />
@@ -260,8 +231,8 @@ export default function ResultsView({
         {payload && !loading && (
           <>
             {payload.suggestions.length > 0 && (
-              <div className="suggestions" aria-label="Search suggestions">
-                <span>Related:</span>
+              <div className="suggestions" aria-label={t('related')}>
+                <span>{t('related')}</span>
                 {payload.suggestions.map((suggestion) => (
                   <button
                     key={suggestion}
@@ -276,8 +247,8 @@ export default function ResultsView({
 
             {payload.results.length === 0 ? (
               <section className="notice">
-                <h2>No results found</h2>
-                <p>Try different keywords or another search category.</p>
+                <h2>{t('noResults')}</h2>
+                <p>{t('tryAnotherSearch')}</p>
               </section>
             ) : category === 'images' ? (
               <div className="image-grid">
@@ -292,18 +263,18 @@ export default function ResultsView({
             )}
 
             {payload.unresponsive.length > 0 && (
-              <p className="engine-note">
-                Some search engines did not respond: {payload.unresponsive.map((item) => item.engine).join(', ')}.
-              </p>
+              <p className="engine-note">{t('enginesUnresponsive', {
+                engines: payload.unresponsive.map((item) => item.engine).join(', '),
+              })}</p>
             )}
 
-            <nav className="pager" aria-label="Search result pages">
+            <nav className="pager" aria-label={t('searchResults')}>
               <button type="button" disabled={page <= 1} onClick={() => navigatePage(page - 1)}>
-                Previous
+                {t('previous')}
               </button>
-              <span>Page {page}</span>
+              <span>{t('pageNumber', { page })}</span>
               <button type="button" onClick={() => navigatePage(page + 1)}>
-                Next
+                {t('next')}
               </button>
             </nav>
           </>

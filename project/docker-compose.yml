@@ -11,13 +11,12 @@ services:
     container_name: tishina-searxng
     restart: unless-stopped
     volumes:
-      - ./searxng:/etc/searxng:rw
+      - ./searxng/settings.runtime.yml:/etc/searxng/settings.yml:ro
     environment:
       SEARXNG_BASE_URL: "http://localhost:8080/"
-      SEARXNG_SECRET: "tishina-local-7c4e9a2b8d1f6e0a5c3b9d7e4f1a6c82"
       SEARXNG_LIMITER: "false"
       SEARXNG_PUBLIC_INSTANCE: "false"
-      SEARXNG_IMAGE_PROXY: "true"
+      SEARXNG_IMAGE_PROXY: "false"
       SEARXNG_METHOD: "GET"
     cap_drop:
       - ALL

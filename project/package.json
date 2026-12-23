@@ -4,10 +4,12 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --strictPort",
     "build": "vite build",
+    "build:pages": "vite build --base=/Tishina-OS/",
     "lint": "eslint .",
-    "preview": "vite preview",
+    "preview": "vite preview --strictPort",
+    "prepare-search": "node ./scripts/prepare-search.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.app.json"
   },
   "dependencies": {

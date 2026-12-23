@@ -1,8 +1,7 @@
 import { SEARXNG_ORIGIN } from '@/lib/config';
-import { hmacHex } from '@/lib/hmac';
 import type { Category } from '@/router';
 
-export { SEARXNG_ORIGIN, SEARXNG_SECRET } from '@/lib/config';
+export { SEARXNG_ORIGIN } from '@/lib/config';
 
 const AD_URL =
   /doubleclick\.net|googlesyndication\.com|googleadservices\.com|adservice\.google|\/aclk\?|adurl=|taboola\.com|outbrain\.com|adnxs\.com|\/pagead\/|amazon-adsystem\.com|criteo\.com|pubmatic\.com|rubiconproject\.com|openx\.net/i;
@@ -27,11 +26,11 @@ const TRACKING_PARAMS = [
 ];
 
 export class SearchEngineError extends Error {
-  offline: boolean;
-  constructor(message: string, offline: boolean) {
+  code: 'offline' | 'http' | 'invalid-response';
+  constructor(message: string, code: SearchEngineError['code']) {
     super(message);
     this.name = 'SearchEngineError';
-    this.offline = offline;
+    this.code = code;
   }
 }
 
@@ -160,7 +159,7 @@ export async function searchWeb(
     if (signal.aborted) throw error;
     throw new SearchEngineError(
       'The local search engine is not running.',
-      true,
+      'offline',
     );
   }
 
@@ -168,7 +167,7 @@ export async function searchWeb(
   if (!response.ok) {
     throw new SearchEngineError(
       `Local search engine returned HTTP ${response.status}.`,
-      false,
+      'http',
     );
   }
 
@@ -178,7 +177,7 @@ export async function searchWeb(
   } catch {
     throw new SearchEngineError(
       'SearXNG did not return JSON. It may still be starting.',
-      false,
+      'invalid-response',
     );
   }
 
@@ -198,19 +197,6 @@ export async function searchWeb(
     unresponsive: (parsed.unresponsive_engines ?? []).map(([engine, error]) => ({ engine, error })),
     elapsedMs: Math.round(performance.now() - started),
   };
-}
-
-export async function faviconUrl(hostname: string): Promise<string> {
-  const authority = hostname.replace(/\.$/, '');
-  const h = await hmacHex(authority);
-  return `${SEARXNG_ORIGIN}/favicon_proxy?authority=${encodeURIComponent(authority)}&h=${h}`;
-}
-
-export async function imageProxyUrl(raw: string): Promise<string> {
-  const url = raw.startsWith('//') ? `https:${raw}` : raw;
-  if (url.startsWith(SEARXNG_ORIGIN) || url.startsWith('data:')) return url;
-  const h = await hmacHex(url);
-  return `${SEARXNG_ORIGIN}/image?url=${encodeURIComponent(url)}&h=${h}`;
 }
 
 export function hostnameOf(url: string): string {

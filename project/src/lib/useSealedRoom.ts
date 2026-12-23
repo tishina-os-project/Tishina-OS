@@ -14,6 +14,7 @@ import {
   verifyControl,
 } from '@/lib/crypto';
 import { compactHandle, roomIdForHandle } from '@/lib/handle';
+import type { MessageKey } from '@/i18n';
 
 export type RoomStatus = 'connecting' | 'waiting' | 'sealed' | 'error';
 
@@ -22,11 +23,12 @@ export interface ChatLine {
   from: 'me' | 'them' | 'system';
   text: string;
   time: number;
+  messageKey?: MessageKey;
 }
 
 export interface SealedRoomState {
   status: RoomStatus;
-  error: string | null;
+  error: MessageKey | null;
   lines: ChatLine[];
   safety: string | null;
   latency: number | null;
@@ -136,7 +138,8 @@ export function useSealedRooms(handles: string[]) {
 
         try {
           if (!crypto.subtle) {
-            throw new Error('This page is not a secure context, so encryption is unavailable.');
+            updateRoom(handle, { error: 'secureContextError', status: 'error' });
+            return;
           }
           const pair = await generateExchangeKey();
           const localPublic = await exportPublicKey(pair.publicKey);
@@ -204,7 +207,7 @@ export function useSealedRooms(handles: string[]) {
               }
             } catch {
               updateRoom(handle, {
-                error: 'The other peer sent a key this browser could not use.',
+                error: 'peerKeyError',
                 status: 'error',
               });
             }
@@ -261,8 +264,9 @@ export function useSealedRooms(handles: string[]) {
                 pushLine(handle, {
                   id: crypto.randomUUID(),
                   from: 'system',
-                  text: 'A message arrived that this browser could not open.',
+                  text: '',
                   time: Date.now(),
+                  messageKey: 'messageOpenError',
                 });
               }
             })();
@@ -293,24 +297,25 @@ export function useSealedRooms(handles: string[]) {
             pushLine(handle, {
               id: crypto.randomUUID(),
               from: 'system',
-              text: 'The other person left. The sealed channel is closed.',
+              text: '',
               time: Date.now(),
+              messageKey: 'peerLeft',
             });
           });
 
           joined.onError((roomError) => {
             if (cancelled) return;
             const messages = {
-              'room-full': 'This invite already has two people connected.',
-              banned: 'This invite is no longer available.',
-              'relay-failed': 'Could not reach the peer-discovery relay. Check your connection and try again.',
-              'identity-failed': 'Could not initialize a peer identity in this browser.',
-              'plugin-failed': 'The peer room could not initialize.',
-              'decrypt-failed': 'The invite could not be verified, so the connection was refused.',
-              'peer-connect-failed': 'A direct WebRTC connection could not be established. Your network may block peer-to-peer traffic.',
-              'handshake-failed': 'The WebRTC connection handshake failed.',
-              'peer-error': 'The peer connection encountered an error.',
-            } satisfies Record<typeof roomError.code, string>;
+              'room-full': 'roomFull',
+              banned: 'inviteUnavailable',
+              'relay-failed': 'relayFailed',
+              'identity-failed': 'identityFailed',
+              'plugin-failed': 'roomInitFailed',
+              'decrypt-failed': 'inviteVerifyFailed',
+              'peer-connect-failed': 'peerConnectFailed',
+              'handshake-failed': 'handshakeFailed',
+              'peer-error': 'peerError',
+            } satisfies Record<typeof roomError.code, MessageKey>;
             updateRoom(handle, {
               error: messages[roomError.code],
               status: 'error',
@@ -323,10 +328,10 @@ export function useSealedRooms(handles: string[]) {
             status: peer ? 'sealed' : 'waiting',
             error: null,
           });
-        } catch (cause) {
+        } catch {
           if (cancelled) return;
           updateRoom(handle, {
-            error: cause instanceof Error ? cause.message : 'Could not open the room.',
+            error: 'roomOpenError',
             status: 'error',
           });
         }
@@ -371,9 +376,8 @@ export function useSealedRooms(handles: string[]) {
     updateRoom(handle, { lines: [], wipeNotice: false, error: null });
     const session = sessionsRef.current[handle];
     if (!session) {
-      const error = new Error('The peer connection is no longer ready, so the wipe could not be shared.');
-      updateRoom(handle, { error: error.message });
-      throw error;
+      updateRoom(handle, { error: 'reconnectBeforeWipe' });
+      throw new Error('The secure peer connection is not ready.');
     }
 
     try {
@@ -386,8 +390,7 @@ export function useSealedRooms(handles: string[]) {
       await session.send(payload, { target: session.peer });
       showWipeNotice(handle);
     } catch (cause) {
-      const message = cause instanceof Error ? cause.message : 'The wipe signal could not be sent.';
-      updateRoom(handle, { error: message });
+      updateRoom(handle, { error: 'wipeSignalFailed' });
       throw cause;
     }
   }, [showWipeNotice, updateRoom]);

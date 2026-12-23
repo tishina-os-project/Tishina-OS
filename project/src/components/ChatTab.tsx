@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import HeaderTools from '@/components/HeaderTools';
 import Wordmark from '@/components/Wordmark';
+import { LANGUAGES, useLanguage } from '@/i18n';
 import { createHandle, parseHandle } from '@/lib/handle';
 import { useSealedRooms } from '@/lib/useSealedRoom';
 
@@ -21,7 +22,7 @@ interface Contact {
 export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [selectedHandle, setSelectedHandle] = useState('');
-  const [displayName, setDisplayName] = useState('You');
+  const [displayName, setDisplayName] = useState('');
   const [addOpen, setAddOpen] = useState(false);
   const [nickname, setNickname] = useState('');
   const [roomCode, setRoomCode] = useState('');
@@ -33,6 +34,8 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
   const [unread, setUnread] = useState<Record<string, number>>({});
   const previousLineIds = useRef<Record<string, string>>({});
   const bottomRef = useRef<HTMLDivElement>(null);
+  const { language, t } = useLanguage();
+  const dateLocale = LANGUAGES.find((item) => item.code === language)?.locale;
 
   const handles = useMemo(() => contacts.map((contact) => contact.handle), [contacts]);
   const { rooms, send, wipe, wipeAll } = useSealedRooms(handles);
@@ -90,18 +93,18 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
     setAddError(null);
     const cleanNickname = nickname.trim();
     if (!cleanNickname) {
-      setAddError('Enter a nickname for this contact.');
+      setAddError(t('nicknameRequired'));
       return;
     }
 
     try {
       const handle = await parseHandle(roomCode);
       if (!handle) {
-        setAddError('That room code is invalid. Check it and try again.');
+        setAddError(t('invalidRoomCode'));
         return;
       }
       if (contacts.some((contact) => contact.handle === handle)) {
-        setAddError('This room code is already in your contact list.');
+        setAddError(t('duplicateRoom'));
         return;
       }
 
@@ -111,7 +114,8 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
       setRoomCode('');
       setAddOpen(false);
     } catch (cause) {
-      setAddError(cause instanceof Error ? cause.message : 'Could not validate the room code.');
+      console.error('Could not validate the room code.', cause);
+      setAddError(t('cannotValidateRoomCode'));
     }
   };
 
@@ -121,7 +125,8 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
     try {
       setRoomCode(await createHandle());
     } catch (cause) {
-      setAddError(cause instanceof Error ? cause.message : 'Could not create a room code.');
+      console.error('Could not create a room code.', cause);
+      setAddError(t('cannotGenerateRoomCode'));
     } finally {
       setGenerating(false);
     }
@@ -136,7 +141,8 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
       await send(selectedHandle, draft);
       setDraft('');
     } catch (cause) {
-      setSendError(cause instanceof Error ? cause.message : 'The message could not be sent.');
+      console.error('Could not send the chat message.', cause);
+      setSendError(t('cannotSendMessage'));
     } finally {
       setSending(false);
     }
@@ -146,18 +152,19 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
     if (!selectedHandle) return;
     setSendError(null);
     void wipe(selectedHandle).catch((cause) => {
-      setSendError(cause instanceof Error ? cause.message : 'The wipe could not be shared.');
+      console.error('Could not share the chat wipe.', cause);
+      setSendError(t('cannotShareWipe'));
     });
   };
 
   const statusLabel =
     selectedRoom?.status === 'sealed'
-      ? 'Online • End-to-End Encrypted'
+      ? t('statusEncrypted')
       : selectedRoom?.status === 'connecting'
-        ? 'Connecting • Secure channel'
+        ? t('statusConnecting')
         : selectedRoom?.status === 'error'
-          ? 'Offline • Connection failed'
-          : 'Offline • Waiting for peer';
+          ? t('statusError')
+          : t('statusWaiting');
 
   return (
     <div className="bezglas">
@@ -166,7 +173,7 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
           <Wordmark size="small" onClick={onNavigate} />
           <span>Bezglas Chat</span>
         </div>
-        <HeaderTools actionLabel="Back to Search" onAction={onNavigate} />
+        <HeaderTools actionLabel={t('backToSearch')} onAction={onNavigate} />
       </header>
 
       <main className="messenger">
@@ -174,41 +181,42 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
           <div className="profile-card">
             <div className="profile-avatar"><UserRound size={20} aria-hidden="true" /></div>
             <div className="profile-copy">
-              <label htmlFor="display-name">Your display name</label>
+              <label htmlFor="display-name">{t('displayName')}</label>
               <input
                 id="display-name"
                 value={displayName}
                 onChange={(event) => setDisplayName(event.target.value)}
+                placeholder={t('you')}
                 maxLength={32}
                 autoComplete="off"
               />
-              <span><i className="status-dot status-dot-connected" /> Online</span>
+              <span><i className="status-dot status-dot-connected" /> {t('online')}</span>
             </div>
           </div>
 
           <button className="add-contact" type="button" onClick={() => setAddOpen(true)}>
             <Plus size={17} aria-hidden="true" />
-            <span>Add Contact / Room</span>
+            <span>{t('addContactRoom')}</span>
           </button>
 
           {addOpen && (
             <form className="add-contact-form" onSubmit={addContact}>
               <div className="add-contact-heading">
-                <strong>New contact</strong>
-                <button type="button" onClick={() => setAddOpen(false)} aria-label="Close">
+                <strong>{t('newContact')}</strong>
+                <button type="button" onClick={() => setAddOpen(false)} aria-label={t('close')}>
                   <X size={15} />
                 </button>
               </div>
-              <label htmlFor="contact-nickname">Nickname</label>
+              <label htmlFor="contact-nickname">{t('nickname')}</label>
               <input
                 id="contact-nickname"
                 value={nickname}
                 onChange={(event) => setNickname(event.target.value)}
-                placeholder="Alex"
+                placeholder={t('nicknamePlaceholder')}
                 autoComplete="off"
                 maxLength={32}
               />
-              <label htmlFor="room-code">Shared secret room code</label>
+              <label htmlFor="room-code">{t('roomCode')}</label>
               <input
                 id="room-code"
                 value={roomCode}
@@ -218,25 +226,25 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
                 spellCheck={false}
               />
               <button className="generate-code" type="button" onClick={generateRoomCode} disabled={generating}>
-                {generating ? 'Generating…' : 'Generate a room code'}
+                {generating ? t('generating') : t('generateRoomCode')}
               </button>
-              <button className="primary-action" type="submit">Add contact</button>
+              <button className="primary-action" type="submit">{t('addContact')}</button>
               {addError && <p className="field-error" role="alert">{addError}</p>}
             </form>
           )}
 
-          <div className="contact-list" aria-label="Contacts">
+          <div className="contact-list" aria-label={t('contacts')}>
             {contacts.length === 0 && (
-              <p className="empty-contact-list">Add a contact to start a private chat.</p>
+              <p className="empty-contact-list">{t('emptyContacts')}</p>
             )}
             {contacts.map((contact) => {
               const room = rooms[contact.handle];
               const lastLine = room?.lines[room.lines.length - 1];
               const preview = lastLine
                 ? lastLine.from === 'system'
-                  ? 'Secure channel update'
+                  ? t('secureUpdate')
                   : lastLine.text
-                : 'No messages yet';
+                : t('noMessages');
               const online = room?.status === 'sealed';
               const count = unread[contact.handle] ?? 0;
               return (
@@ -266,7 +274,7 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
             <div className="chat-empty">
               <LockKeyhole size={42} aria-hidden="true" />
               <h1>Bezglas Chat</h1>
-              <p>Select a contact or add a room to begin an encrypted conversation.</p>
+              <p>{t('chatEmptyPrompt')}</p>
             </div>
           ) : (
             <>
@@ -282,41 +290,43 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
                 </div>
                 <button className="wipe-session" type="button" onClick={wipeSession}>
                   <Trash2 size={15} aria-hidden="true" />
-                  Wipe Session
+                  {t('wipeSession')}
                 </button>
               </header>
 
               {selectedRoom?.error && (
-                <p className="chat-error" role="alert">{selectedRoom.error}</p>
+                <p className="chat-error" role="alert">{t(selectedRoom.error)}</p>
               )}
 
               {selectedRoom?.safety && (
                 <div className="safety-number">
                   <ShieldCheck size={15} aria-hidden="true" />
-                  <span>Safety number: <code>{selectedRoom.safety}</code></span>
+                  <span>{t('safetyNumber')} <code>{selectedRoom.safety}</code></span>
                 </div>
               )}
 
               <div className="transcript" aria-live="polite">
                 {selectedRoom?.wipeNotice && (
                   <p className="wipe-confirmation" role="status">
-                    Chat wiped for both participants · Connection remains active
+                    {t('wipeNotice')}
                   </p>
                 )}
                 {!selectedRoom?.lines.length && (
                   <p className="empty-transcript">
                     {selectedRoom?.status === 'sealed'
-                      ? 'Encrypted channel ready. Say hello.'
-                      : 'Waiting for the other person to join this room.'}
+                      ? t('channelReady')
+                      : t('waitingForPeer')}
                   </p>
                 )}
                 {selectedRoom?.lines.map((line) =>
                   line.from === 'system' ? (
-                    <p className="system-line" key={line.id}>{line.text}</p>
+                    <p className="system-line" key={line.id}>
+                      {line.messageKey ? t(line.messageKey) : line.text}
+                    </p>
                   ) : (
                     <article className={`bubble ${line.from === 'me' ? 'me' : 'them'}`} key={line.id}>
                       {line.text}
-                      <time>{new Date(line.time).toLocaleTimeString([], {
+                      <time>                                            {new Date(line.time).toLocaleTimeString(dateLocale, {
                         hour: '2-digit',
                         minute: '2-digit',
                       })}</time>
@@ -327,22 +337,22 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
               </div>
 
               <form className="composer" onSubmit={submitMessage}>
-                <label className="sr-only" htmlFor="chat-message">Message</label>
+                <label className="sr-only" htmlFor="chat-message">{t('messageLabel')}</label>
                 <input
                   id="chat-message"
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}
                   placeholder={
                     selectedRoom?.status === 'sealed'
-                      ? 'Type a message…'
-                      : 'Waiting for a secure connection…'
+                      ? t('messagePlaceholder')
+                      : t('secureConnectionPlaceholder')
                   }
                   autoComplete="off"
                   disabled={selectedRoom?.status !== 'sealed' || sending}
                 />
                 <button type="submit" disabled={!draft.trim() || selectedRoom?.status !== 'sealed' || sending}>
                   <Send size={17} aria-hidden="true" />
-                  <span>{sending ? 'Sending…' : 'Send'}</span>
+                  <span>{sending ? t('sending') : t('send')}</span>
                 </button>
               </form>
               {sendError && <p className="chat-error" role="alert">{sendError}</p>}

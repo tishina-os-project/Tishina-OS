@@ -1,6 +1,6 @@
 # Local metasearch for Tishina. Only Google, Brave, and DuckDuckGo.
 # Ads and tracker parameters are stripped before results reach the browser.
-# secret_key must match SEARXNG_SECRET in the app (favicon and image proxy HMAC).
+# The prepare-search script replaces the placeholder with a random local key.
 
 use_default_settings:
   engines:
@@ -38,10 +38,10 @@ search:
     - json
 
 server:
-  secret_key: "tishina-local-7c4e9a2b8d1f6e0a5c3b9d7e4f1a6c82"
+  secret_key: "__TISHINA_RUNTIME_SECRET__"
   limiter: false
   public_instance: false
-  image_proxy: true
+  image_proxy: false
   method: "GET"
   bind_address: "0.0.0.0"
   port: 8080
