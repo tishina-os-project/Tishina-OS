@@ -27,10 +27,9 @@ function LanguagePicker() {
   );
 }
 
-function AppRoutes() {
-  const { route, navigate } = useRouter();
-  const openChat = () => navigate('/chat');
-  const openHome = () => navigate('/');
+function AppRoutes({ route, navigate }: ReturnType<typeof useRouter>) {
+  const openChat = () => navigate({ name: 'chat' });
+  const openHome = () => navigate({ name: 'home' });
 
   if (route.name === 'chat') {
     return <ChatTab onNavigate={openHome} />;
@@ -54,11 +53,12 @@ function AppRoutes() {
 
 function AppContent() {
   const { language } = useLanguage();
+  const router = useRouter();
   if (!language) return <LanguagePicker />;
 
   return (
     <ThemeProvider>
-      <AppRoutes />
+      <AppRoutes {...router} />
     </ThemeProvider>
   );
 }

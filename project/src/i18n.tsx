@@ -127,9 +127,7 @@ const english = {
   wipeSignalFailed: 'The wipe signal could not be sent.',
 } as const;
 
-export type MessageKey = keyof typeof english;
-
-const messages: Record<LanguageCode, Record<MessageKey, string>> = {
+const messages: Record<LanguageCode, Record<keyof typeof english, string>> = {
   en: english,
   bg: {
     pickerEyebrow: 'ДОБРЕ ДОШЛИ В TISHINA',
@@ -1051,6 +1049,111 @@ const messages: Record<LanguageCode, Record<MessageKey, string>> = {
   },
 };
 
+const extraEnglish = {
+  privacyTip: 'Tip: Incognito (Ctrl+Shift+N) reduces locally saved browsing data; Tor Browser can hide your IP from sites. Neither guarantees no traces.',
+  externalSearch: 'Advanced web search',
+  fallbackNotice: 'Local search is unavailable. Wikipedia receives your query and IP address; DuckDuckGo also receives them on the first page.',
+  fallbackCategory: 'Only general results are available without local SearXNG.',
+  fallbackFailure: 'Search sources are unavailable or returned an invalid response.',
+  localEngineNote: 'Local SearXNG when available; otherwise general searches use Wikipedia and DuckDuckGo. Searches may remain in browser history.',
+  privacyNotice: 'Without local SearXNG, your query and IP address are sent to Wikipedia and DuckDuckGo. Their privacy policies apply. Searches may remain in browser history.',
+  searching: 'Searching…',
+} as const;
+const extraMessages: Record<LanguageCode, Record<keyof typeof extraEnglish, string>> = {
+  en: extraEnglish,
+  bg: {
+    privacyTip: 'Съвет: Инкогнито (Ctrl+Shift+N) намалява запазените на устройството данни; Tor Browser може да скрие IP адреса ви от сайтовете. Нито едно не гарантира липса на следи.',
+    externalSearch: 'Разширено търсене в мрежата',
+    fallbackNotice: 'Локалното търсене е недостъпно. Wikipedia получава заявката и IP адреса ви; на първата страница ги получава и DuckDuckGo.',
+    fallbackCategory: 'Без локален SearXNG са достъпни само общи резултати.',
+    fallbackFailure: 'Източниците са недостъпни или върнаха невалиден отговор.',
+    localEngineNote: 'Локален SearXNG, когато е достъпен; иначе общото търсене използва Wikipedia и DuckDuckGo. Търсенията може да останат в историята на браузъра.',
+    privacyNotice: 'Без локален SearXNG заявката и IP адресът ви се изпращат до Wikipedia и DuckDuckGo. Важат техните политики. Търсенията може да останат в историята на браузъра.',
+    searching: 'Търсене…',
+  },
+  ru: {
+    privacyTip: 'Совет: режим инкогнито (Ctrl+Shift+N) уменьшает объём данных на устройстве; Tor Browser может скрыть IP от сайтов. Ни один способ не гарантирует отсутствия следов.',
+    externalSearch: 'Расширенный поиск в интернете',
+    fallbackNotice: 'Локальный поиск недоступен. Wikipedia получает запрос и IP-адрес; на первой странице их получает и DuckDuckGo.',
+    fallbackCategory: 'Без локального SearXNG доступны только общие результаты.',
+    fallbackFailure: 'Источники недоступны или вернули неверный ответ.',
+    localEngineNote: 'Локальный SearXNG при доступности; иначе общий поиск использует Wikipedia и DuckDuckGo. Запросы могут остаться в истории браузера.',
+    privacyNotice: 'Без локального SearXNG запрос и IP-адрес передаются Wikipedia и DuckDuckGo. Действуют их правила. Запросы могут остаться в истории браузера.',
+    searching: 'Поиск…',
+  },
+  uk: {
+    privacyTip: 'Порада: режим інкогніто (Ctrl+Shift+N) зменшує обсяг даних на пристрої; Tor Browser може приховати IP від сайтів. Жоден спосіб не гарантує відсутності слідів.',
+    externalSearch: 'Розширений пошук у мережі',
+    fallbackNotice: 'Локальний пошук недоступний. Wikipedia отримує запит та IP-адресу; на першій сторінці їх отримує і DuckDuckGo.',
+    fallbackCategory: 'Без локального SearXNG доступні лише загальні результати.',
+    fallbackFailure: 'Джерела недоступні або повернули недійсну відповідь.',
+    localEngineNote: 'Локальний SearXNG за наявності; інакше загальний пошук використовує Wikipedia і DuckDuckGo. Запити можуть залишитися в історії браузера.',
+    privacyNotice: 'Без локального SearXNG запит та IP-адреса надсилаються Wikipedia і DuckDuckGo. Діють їхні правила. Запити можуть залишитися в історії браузера.',
+    searching: 'Пошук…',
+  },
+  sr: {
+    privacyTip: 'Савет: анонимни режим (Ctrl+Shift+N) смањује податке сачуване на уређају; Tor Browser може сакрити IP од сајтова. Ништа не гарантује одсуство трагова.',
+    externalSearch: 'Напредна претрага интернета',
+    fallbackNotice: 'Локална претрага није доступна. Википедија добија упит и IP адресу; на првој страници их добија и DuckDuckGo.',
+    fallbackCategory: 'Без локалног SearXNG-а доступни су само општи резултати.',
+    fallbackFailure: 'Извори нису доступни или су вратили неисправан одговор.',
+    localEngineNote: 'Локални SearXNG када је доступан; иначе општа претрага користи Википедију и DuckDuckGo. Претраге могу остати у историји прегледача.',
+    privacyNotice: 'Без локалног SearXNG-а упит и IP адреса шаљу се Википедији и DuckDuckGo-у. Важе њихова правила. Претраге могу остати у историји прегледача.',
+    searching: 'Претраживање…',
+  },
+  hr: {
+    privacyTip: 'Savjet: anonimni način (Ctrl+Shift+N) smanjuje podatke spremljene na uređaju; Tor Browser može sakriti IP od stranica. Ništa ne jamči potpuni izostanak tragova.',
+    externalSearch: 'Napredno pretraživanje interneta',
+    fallbackNotice: 'Lokalno pretraživanje nije dostupno. Wikipedija prima upit i IP adresu; na prvoj stranici prima ih i DuckDuckGo.',
+    fallbackCategory: 'Bez lokalnog SearXNG-a dostupni su samo opći rezultati.',
+    fallbackFailure: 'Izvori nisu dostupni ili su vratili neispravan odgovor.',
+    localEngineNote: 'Lokalni SearXNG kada je dostupan; inače opće pretraživanje koristi Wikipediju i DuckDuckGo. Upiti mogu ostati u povijesti preglednika.',
+    privacyNotice: 'Bez lokalnog SearXNG-a upit i IP adresa šalju se Wikipediji i DuckDuckGou. Vrijede njihova pravila. Upiti mogu ostati u povijesti preglednika.',
+    searching: 'Pretraživanje…',
+  },
+  pl: {
+    privacyTip: 'Wskazówka: tryb incognito (Ctrl+Shift+N) ogranicza dane zapisywane na urządzeniu; Tor Browser może ukryć IP przed stronami. Żaden sposób nie gwarantuje braku śladów.',
+    externalSearch: 'Zaawansowane wyszukiwanie w sieci',
+    fallbackNotice: 'Wyszukiwanie lokalne jest niedostępne. Wikipedia otrzymuje zapytanie i adres IP; na pierwszej stronie otrzymuje je także DuckDuckGo.',
+    fallbackCategory: 'Bez lokalnego SearXNG dostępne są tylko wyniki ogólne.',
+    fallbackFailure: 'Źródła są niedostępne lub zwróciły nieprawidłową odpowiedź.',
+    localEngineNote: 'Lokalny SearXNG, gdy jest dostępny; w przeciwnym razie wyszukiwanie ogólne korzysta z Wikipedii i DuckDuckGo. Zapytania mogą pozostać w historii przeglądarki.',
+    privacyNotice: 'Bez lokalnego SearXNG zapytanie i adres IP są wysyłane do Wikipedii i DuckDuckGo. Obowiązują ich zasady. Zapytania mogą pozostać w historii przeglądarki.',
+    searching: 'Wyszukiwanie…',
+  },
+  cs: {
+    privacyTip: 'Tip: anonymní režim (Ctrl+Shift+N) omezuje data uložená v zařízení; Tor Browser může skrýt IP před weby. Ani jedno nezaručuje nulové stopy.',
+    externalSearch: 'Pokročilé vyhledávání na webu',
+    fallbackNotice: 'Místní hledání není dostupné. Wikipedie obdrží dotaz a IP adresu; na první stránce je obdrží i DuckDuckGo.',
+    fallbackCategory: 'Bez místního SearXNG jsou dostupné pouze obecné výsledky.',
+    fallbackFailure: 'Zdroje nejsou dostupné nebo vrátily neplatnou odpověď.',
+    localEngineNote: 'Místní SearXNG, je-li dostupný; jinak obecné hledání používá Wikipedii a DuckDuckGo. Dotazy mohou zůstat v historii prohlížeče.',
+    privacyNotice: 'Bez místního SearXNG se dotaz a IP adresa odesílají Wikipedii a DuckDuckGo. Platí jejich zásady. Dotazy mohou zůstat v historii prohlížeče.',
+    searching: 'Hledání…',
+  },
+  sk: {
+    privacyTip: 'Tip: režim inkognito (Ctrl+Shift+N) obmedzuje údaje uložené v zariadení; Tor Browser môže skryť IP pred stránkami. Ani jedno nezaručuje nulové stopy.',
+    externalSearch: 'Rozšírené vyhľadávanie na webe',
+    fallbackNotice: 'Miestne vyhľadávanie nie je dostupné. Wikipédia dostane dopyt a IP adresu; na prvej stránke ich dostane aj DuckDuckGo.',
+    fallbackCategory: 'Bez miestneho SearXNG sú dostupné len všeobecné výsledky.',
+    fallbackFailure: 'Zdroje nie sú dostupné alebo vrátili neplatnú odpoveď.',
+    localEngineNote: 'Miestny SearXNG, ak je dostupný; inak všeobecné vyhľadávanie používa Wikipédiu a DuckDuckGo. Dopyty môžu zostať v histórii prehliadača.',
+    privacyNotice: 'Bez miestneho SearXNG sa dopyt a IP adresa odosielajú Wikipédii a DuckDuckGo. Platia ich pravidlá. Dopyty môžu zostať v histórii prehliadača.',
+    searching: 'Vyhľadávanie…',
+  },
+  sl: {
+    privacyTip: 'Nasvet: način brez beleženja (Ctrl+Shift+N) zmanjša podatke, shranjene v napravi; Tor Browser lahko skrije IP pred spletnimi mesti. Nič ne zagotavlja odsotnosti sledi.',
+    externalSearch: 'Napredno spletno iskanje',
+    fallbackNotice: 'Lokalno iskanje ni na voljo. Wikipedija prejme poizvedbo in naslov IP; na prvi strani ju prejme tudi DuckDuckGo.',
+    fallbackCategory: 'Brez lokalnega SearXNG so na voljo le splošni rezultati.',
+    fallbackFailure: 'Viri niso na voljo ali so vrnili neveljaven odgovor.',
+    localEngineNote: 'Lokalni SearXNG, ko je na voljo; sicer splošno iskanje uporablja Wikipedijo in DuckDuckGo. Poizvedbe lahko ostanejo v zgodovini brskalnika.',
+    privacyNotice: 'Brez lokalnega SearXNG se poizvedba in naslov IP pošljeta Wikipediji in DuckDuckGo. Veljajo njuna pravila. Poizvedbe lahko ostanejo v zgodovini brskalnika.',
+    searching: 'Iskanje…',
+  },
+};
+
+export type MessageKey = keyof typeof english | keyof typeof extraEnglish;
 export type TranslationKey = MessageKey;
 type TranslationValues = Record<string, string | number>;
 
@@ -1059,7 +1162,9 @@ export function translate(
   key: MessageKey,
   values?: TranslationValues,
 ): string {
-  const template = messages[language][key];
+  const template = key in extraEnglish
+    ? extraMessages[language][key as keyof typeof extraEnglish]
+    : messages[language][key as keyof typeof english];
   if (!values) return template;
   return template.replace(/\{(\w+)\}/g, (placeholder, name: string) => (
     String(values[name] ?? placeholder)

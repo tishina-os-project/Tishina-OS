@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type Category = 'general' | 'images' | 'news' | 'videos';
 
@@ -28,38 +28,60 @@ export function parseRoute(href = window.location.href): Route {
   return { name: 'home' };
 }
 
-export function searchHref(
+export function searchRoute(
   q: string,
   cat: Category = 'general',
   page = 1,
   lucky = false,
-): string {
-  const params = new URLSearchParams();
-  params.set('q', q);
-  if (cat !== 'general') params.set('cat', cat);
-  if (page > 1) params.set('p', String(page));
-  if (lucky) params.set('lucky', '1');
-  return `/search?${params.toString()}`;
+): Route {
+  return { name: 'search', q, cat, page, lucky };
 }
 
 export function useRouter() {
+  const searchRoutes = useRef(new Map<string, Route>());
+  const sessionId = useRef(`${Date.now()}-${Math.random()}`);
+  const nextId = useRef(0);
   const [route, setRoute] = useState<Route>(() => parseRoute());
 
   useEffect(() => {
-    const onPop = () => setRoute(parseRoute());
+    const rememberLegacySearch = (current: Route) => {
+      if (current.name !== 'search') return current;
+      const id = `${sessionId.current}-${++nextId.current}`;
+      searchRoutes.current.set(id, current);
+      window.history.replaceState({ tishinaSearchId: id }, '', '/search');
+      return current;
+    };
+    const onPop = () => {
+      const id: unknown = window.history.state?.tishinaSearchId;
+      const stored = typeof id === 'string' ? searchRoutes.current.get(id) : undefined;
+      setRoute(stored ?? rememberLegacySearch(parseRoute()));
+    };
+    if (new URL(window.location.href).pathname.replace(/\/+$/, '') === '/search') {
+      const current = parseRoute();
+      const id: unknown = window.history.state?.tishinaSearchId;
+      if (current.name === 'search' && current.q) {
+        rememberLegacySearch(current);
+      } else if (typeof id !== 'string' || !searchRoutes.current.has(id)) {
+        window.history.replaceState({}, '', '/search');
+      }
+    }
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const navigate = useCallback((to: string, mode: 'push' | 'replace' = 'push') => {
-    const next = new URL(to, window.location.origin);
-    const target = next.pathname + next.search;
+  const navigate = useCallback((next: Route, mode: 'push' | 'replace' = 'push') => {
+    const target = next.name === 'search' ? '/search' : next.name === 'chat' ? '/chat' : '/';
     const current = window.location.pathname + window.location.search;
-    if (current !== target) {
+    if (next.name === 'search') {
+      const id = `${sessionId.current}-${++nextId.current}`;
+      searchRoutes.current.set(id, next);
+      if (mode === 'replace') window.history.replaceState({ tishinaSearchId: id }, '', target);
+      else window.history.pushState({ tishinaSearchId: id }, '', target);
+    } else if (current !== target) {
       if (mode === 'replace') window.history.replaceState({}, '', target);
       else window.history.pushState({}, '', target);
     }
-    setRoute(parseRoute());
+    setRoute(next);
   }, []);
 
   return { route, navigate };
