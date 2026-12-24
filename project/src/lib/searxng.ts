@@ -1,4 +1,5 @@
 import { SEARXNG_ORIGIN } from '@/lib/config';
+import type { LanguageCode } from '@/i18n';
 import type { Category } from '@/router';
 
 export { SEARXNG_ORIGIN } from '@/lib/config';
@@ -53,6 +54,7 @@ export interface SearchPayload {
   suggestions: string[];
   unresponsive: { engine: string; error: string }[];
   elapsedMs: number;
+  source: 'local' | 'open';
 }
 
 interface RawHit {
@@ -69,16 +71,17 @@ interface RawHit {
   category?: string;
 }
 
-function unwrapRedirect(raw: string): string {
+function unwrapRedirect(raw: string, depth = 0): string {
+  if (depth >= 5) return raw;
   try {
     const url = new URL(raw, SEARXNG_ORIGIN);
     if (url.hostname.endsWith('duckduckgo.com') && url.pathname === '/l/') {
       const next = url.searchParams.get('uddg');
-      if (next) return unwrapRedirect(next);
+      if (next) return unwrapRedirect(next, depth + 1);
     }
     if (url.hostname.includes('google.') && url.pathname === '/url') {
       const next = url.searchParams.get('q') || url.searchParams.get('url');
-      if (next && /^https?:\/\//i.test(next)) return unwrapRedirect(next);
+      if (next && /^https?:\/\//i.test(next)) return unwrapRedirect(next, depth + 1);
     }
     return url.toString();
   } catch {
@@ -110,11 +113,17 @@ function plainText(value: string): string {
 }
 
 function cleanHit(raw: RawHit): SearchHit | null {
-  if (!raw.url) return null;
+  if (typeof raw.url !== 'string') return null;
   const absolute = raw.url.startsWith('//') ? `https:${raw.url}` : raw.url;
   if (!/^https?:\/\//i.test(absolute)) return null;
   const unwrapped = unwrapRedirect(absolute);
   if (!/^https?:\/\//i.test(unwrapped)) return null;
+  try {
+    const parsed = new URL(unwrapped);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
+  } catch {
+    return null;
+  }
   if (AD_URL.test(unwrapped)) return null;
   const url = stripTrackers(unwrapped);
   const title = plainText(raw.title || url);
@@ -197,6 +206,133 @@ export async function searchWeb(
     suggestions: parsed.suggestions ?? [],
     unresponsive: (parsed.unresponsive_engines ?? []).map(([engine, error]) => ({ engine, error })),
     elapsedMs: Math.round(performance.now() - started),
+    source: 'local',
+  };
+}
+
+interface WikipediaResponse {
+  query?: { search?: { title?: string; snippet?: string }[] };
+}
+
+interface DuckTopic {
+  FirstURL?: string;
+  Text?: string;
+  Topics?: DuckTopic[];
+}
+
+interface DuckResponse {
+  AbstractURL?: string;
+  AbstractText?: string;
+  Heading?: string;
+  RelatedTopics?: DuckTopic[];
+}
+
+async function fetchOpenJson<T>(url: URL, signal: AbortSignal): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  signal.addEventListener('abort', abort, { once: true });
+  if (signal.aborted) controller.abort();
+  const timer = setTimeout(abort, 10000);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json() as T;
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+export async function searchOpenSources(
+  query: string,
+  language: LanguageCode,
+  page: number,
+  signal: AbortSignal,
+): Promise<SearchPayload> {
+  const started = performance.now();
+  const wikipedia = new URL(`https://${language}.wikipedia.org/w/api.php`);
+  wikipedia.search = new URLSearchParams({
+    action: 'query',
+    list: 'search',
+    srsearch: query,
+    srlimit: '10',
+    sroffset: String((page - 1) * 10),
+    format: 'json',
+    origin: '*',
+  }).toString();
+  const duck = new URL('https://api.duckduckgo.com/');
+  duck.search = new URLSearchParams({ q: query, format: 'json', no_html: '1', skip_disambig: '1' }).toString();
+
+  const sources = await Promise.allSettled([
+    fetchOpenJson<WikipediaResponse>(wikipedia, signal),
+    ...(page === 1 ? [fetchOpenJson<DuckResponse>(duck, signal)] : []),
+  ]);
+  if (signal.aborted) throw new DOMException('Search aborted', 'AbortError');
+  const results: SearchHit[] = [];
+  const seen = new Set<string>();
+  const add = (raw: RawHit) => {
+    const hit = cleanHit(raw);
+    if (hit && !seen.has(hit.url)) {
+      seen.add(hit.url);
+      results.push(hit);
+    }
+  };
+  const unresponsive: SearchPayload['unresponsive'] = [];
+  const wikiResult = sources[0];
+  if (wikiResult.status === 'fulfilled') {
+    const data = wikiResult.value as WikipediaResponse;
+    if (!data || !Array.isArray(data.query?.search)) {
+      unresponsive.push({ engine: 'Wikipedia', error: 'invalid-response' });
+    } else {
+      for (const item of data.query.search) {
+        if (!item || typeof item.title !== 'string' || (item.snippet !== undefined && typeof item.snippet !== 'string')) continue;
+        add({
+          url: `https://${language}.wikipedia.org/wiki/${encodeURIComponent(item.title.replace(/ /g, '_'))}`,
+          title: item.title,
+          content: item.snippet,
+          engine: 'Wikipedia',
+        });
+      }
+    }
+  } else {
+    unresponsive.push({ engine: 'Wikipedia', error: 'unavailable' });
+  }
+  const duckResult = sources[1];
+  if (duckResult?.status === 'fulfilled') {
+    const data = duckResult.value as DuckResponse;
+    if (!data || typeof data !== 'object' || !Array.isArray(data.RelatedTopics)) {
+      unresponsive.push({ engine: 'DuckDuckGo', error: 'invalid-response' });
+    } else {
+      if (typeof data.AbstractURL === 'string' && typeof data.AbstractText === 'string') {
+        add({ url: data.AbstractURL, title: typeof data.Heading === 'string' ? data.Heading : data.AbstractText, content: data.AbstractText, engine: 'DuckDuckGo' });
+      }
+      const addTopic = (topic: DuckTopic) => {
+        if (!topic || typeof topic !== 'object') return;
+        if (typeof topic.FirstURL === 'string' && typeof topic.Text === 'string') {
+          add({ url: topic.FirstURL, title: topic.Text, content: topic.Text, engine: 'DuckDuckGo' });
+        }
+      };
+      data.RelatedTopics.forEach((topic) => {
+        addTopic(topic);
+        if (topic && Array.isArray(topic.Topics)) topic.Topics.forEach(addTopic);
+      });
+    }
+  } else if (duckResult) {
+    unresponsive.push({ engine: 'DuckDuckGo', error: 'unavailable' });
+  }
+  return {
+    query,
+    results,
+    suggestions: [],
+    unresponsive,
+    elapsedMs: Math.round(performance.now() - started),
+    source: 'open',
   };
 }
 
