@@ -114,6 +114,7 @@ function cleanHit(raw: RawHit): SearchHit | null {
   const absolute = raw.url.startsWith('//') ? `https:${raw.url}` : raw.url;
   if (!/^https?:\/\//i.test(absolute)) return null;
   const unwrapped = unwrapRedirect(absolute);
+  if (!/^https?:\/\//i.test(unwrapped)) return null;
   if (AD_URL.test(unwrapped)) return null;
   const url = stripTrackers(unwrapped);
   const title = plainText(raw.title || url);
