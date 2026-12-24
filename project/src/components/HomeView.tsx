@@ -3,14 +3,14 @@ import { Search, Globe } from 'lucide-react';
 import Wordmark from '@/components/Wordmark';
 import HeaderTools from '@/components/HeaderTools';
 import { useLanguage } from '@/i18n';
-import { searchHref } from '@/router';
+import { searchRoute, type Route } from '@/router';
 import { toDirectUrl } from '@/lib/directUrl';
 
 export default function HomeView({
   onNavigate,
   onOpenChat,
 }: {
-  onNavigate: (to: string) => void;
+  onNavigate: (to: Route) => void;
   onOpenChat: () => void;
 }) {
   const [term, setTerm] = useState('');
@@ -32,10 +32,10 @@ export default function HomeView({
     }
     if (lucky) {
       setLuckyLoading(true);
-      onNavigate(searchHref(raw, 'general', 1, true));
+      onNavigate(searchRoute(raw, 'general', 1, true));
       return;
     }
-    onNavigate(searchHref(raw, 'general', 1, false));
+    onNavigate(searchRoute(raw, 'general', 1, false));
   };
 
   return (
@@ -77,6 +77,7 @@ export default function HomeView({
               {luckyLoading ? t('opening') : t('luckyAction')}
             </button>
           </div>
+          <p className="home-note">{t('privacyTip')}</p>
         </form>
 
         <div className="home-note">

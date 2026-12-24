@@ -3,10 +3,11 @@ import { Image, Newspaper, Play, Search } from 'lucide-react';
 import HeaderTools from '@/components/HeaderTools';
 import Wordmark from '@/components/Wordmark';
 import { useLanguage } from '@/i18n';
-import { searchHref, type Category } from '@/router';
+import { searchRoute, type Category, type Route } from '@/router';
 import {
   breadcrumb,
   hostnameOf,
+  searchOpenSources,
   searchWeb,
   SearchEngineError,
   type SearchHit,
@@ -93,12 +94,13 @@ export default function ResultsView({
   category: Category;
   page: number;
   lucky: boolean;
-  onNavigate: (to: string, mode?: 'push' | 'replace') => void;
+  onNavigate: (to: Route, mode?: 'push' | 'replace') => void;
   onOpenChat: () => void;
 }) {
   const [term, setTerm] = useState(query);
   const [payload, setPayload] = useState<SearchPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const { language, t } = useLanguage();
 
@@ -108,33 +110,48 @@ export default function ResultsView({
     const controller = new AbortController();
     setLoading(true);
     setPayload(null);
-    const fallback = () => {
-      if (!controller.signal.aborted && language) {
-        window.location.replace(duckDuckGoUrl(query, language, lucky));
+    setFailed(false);
+    const fallback = async () => {
+      if (!language) return;
+      const result = category === 'general'
+        ? await searchOpenSources(query, language, page, controller.signal)
+        : { query, results: [], suggestions: [], unresponsive: [], elapsedMs: 0, source: 'open' as const };
+      if (!controller.signal.aborted) {
+        setPayload(result);
+        setLoading(false);
       }
     };
     void (async () => {
       try {
         if (!await localSearchAvailable(controller.signal)) {
-          fallback();
+          await fallback();
           return;
         }
-        const result = await searchWeb(query, category, page, controller.signal);
+        let result: SearchPayload;
+        try {
+          result = await searchWeb(query, category, page, controller.signal);
+        } catch (cause: unknown) {
+          if (controller.signal.aborted) return;
+          if (!(cause instanceof SearchEngineError)) console.error('Local search failed:', cause);
+          await fallback();
+          return;
+        }
         if (!controller.signal.aborted) {
           setPayload(result);
           setLoading(false);
         }
       } catch (cause: unknown) {
         if (controller.signal.aborted) return;
-        if (!(cause instanceof SearchEngineError)) console.error('Local search failed:', cause);
-        fallback();
+        console.error('Search failed:', cause);
+        setFailed(true);
+        setLoading(false);
       }
     })();
     return () => controller.abort();
   }, [query, category, page, lucky, language]);
 
   useEffect(() => {
-    if (!lucky || loading || !payload?.results[0]) return;
+    if (!lucky || loading || payload?.source !== 'local' || !payload.results[0]) return;
     window.location.href = payload.results[0].url;
   }, [lucky, loading, payload]);
 
@@ -150,17 +167,17 @@ export default function ResultsView({
       window.location.href = direct;
       return;
     }
-    onNavigate(searchHref(next, category));
+    onNavigate(searchRoute(next, category));
   };
 
-  const navigateCategory = (next: Category) => onNavigate(searchHref(query, next));
-  const navigatePage = (nextPage: number) => onNavigate(searchHref(query, category, nextPage));
+  const navigateCategory = (next: Category) => onNavigate(searchRoute(query, next));
+  const navigatePage = (nextPage: number) => onNavigate(searchRoute(query, category, nextPage));
 
   return (
     <div className="results-page">
       <header className="results-top">
         <div className="results-logo">
-          <Wordmark size="small" onClick={() => onNavigate('/')} />
+          <Wordmark size="small" onClick={() => onNavigate({ name: 'home' })} />
         </div>
         <form className="search-form" onSubmit={submitSearch} role="search">
           <div className="search-pill">
@@ -196,6 +213,7 @@ export default function ResultsView({
       </header>
 
       <main className={`results-column ${category === 'images' || category === 'videos' ? 'results-column-wide' : ''}`}>
+        {payload?.source === 'open' && category === 'general' && <p className="engine-note">{t('fallbackNotice')}</p>}
         <p className="results-meta">
           {loading
             ? t('searching')
@@ -219,6 +237,8 @@ export default function ResultsView({
           </div>
         )}
 
+        {failed && <section className="notice" role="alert">{t('fallbackFailure')}</section>}
+
         {payload && !loading && (
           <>
             {payload.suggestions.length > 0 && (
@@ -228,7 +248,7 @@ export default function ResultsView({
                   <button
                     key={suggestion}
                     type="button"
-                    onClick={() => onNavigate(searchHref(suggestion, category))}
+                    onClick={() => onNavigate(searchRoute(suggestion, category))}
                   >
                     {suggestion}
                   </button>
@@ -236,9 +256,11 @@ export default function ResultsView({
               </div>
             )}
 
-            {payload.results.length === 0 ? (
+            {payload.source === 'open' && category !== 'general' ? (
+              <section className="notice"><p>{t('fallbackCategory')}</p></section>
+            ) : payload.results.length === 0 ? (
               <section className="notice">
-                <h2>{t('noResults')}</h2>
+                <h2>{payload.source === 'open' && payload.unresponsive.length > 0 ? t('fallbackFailure') : t('noResults')}</h2>
                 <p>{t('tryAnotherSearch')}</p>
               </section>
             ) : category === 'images' ? (
@@ -259,7 +281,7 @@ export default function ResultsView({
               })}</p>
             )}
 
-            <nav className="pager" aria-label={t('searchResults')}>
+            {(payload.source === 'local' || category === 'general') && <nav className="pager" aria-label={t('searchResults')}>
               <button type="button" disabled={page <= 1} onClick={() => navigatePage(page - 1)}>
                 {t('previous')}
               </button>
@@ -267,8 +289,15 @@ export default function ResultsView({
               <button type="button" onClick={() => navigatePage(page + 1)}>
                 {t('next')}
               </button>
-            </nav>
+            </nav>}
           </>
+        )}
+        {language && (
+          <p className="engine-note">
+            <a href={duckDuckGoUrl(query, language, false)} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+              {t('externalSearch')}
+            </a>
+          </p>
         )}
       </main>
     </div>
