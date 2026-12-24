@@ -32,9 +32,7 @@ export default function HomeView({
     }
     if (lucky) {
       setLuckyLoading(true);
-      window.setTimeout(() => {
-        onNavigate(searchHref(raw, 'general', 1, true));
-      }, 350);
+      onNavigate(searchHref(raw, 'general', 1, true));
       return;
     }
     onNavigate(searchHref(raw, 'general', 1, false));

@@ -13,6 +13,7 @@ import {
   type SearchPayload,
 } from '@/lib/searxng';
 import { toDirectUrl } from '@/lib/directUrl';
+import { duckDuckGoUrl, localSearchAvailable } from '@/lib/searchFallback';
 
 const TABS: { id: Category; label: 'all' | 'images' | 'news' | 'videos'; icon?: typeof Image }[] = [
   { id: 'general', label: 'all' },
@@ -97,38 +98,40 @@ export default function ResultsView({
 }) {
   const [term, setTerm] = useState(query);
   const [payload, setPayload] = useState<SearchPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [retry, setRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
 
   useEffect(() => setTerm(query), [query]);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    setError(null);
     setPayload(null);
-    void searchWeb(query, category, page, controller.signal)
-      .then(setPayload)
-      .catch((cause: unknown) => {
-        if (controller.signal.aborted) return;
-        if (cause instanceof SearchEngineError) {
-          setError(cause.code === 'offline'
-            ? t('engineUnavailable')
-            : cause.code === 'http'
-              ? t('engineHttpError')
-              : t('engineInvalidResponse'));
+    const fallback = () => {
+      if (!controller.signal.aborted && language) {
+        window.location.replace(duckDuckGoUrl(query, language, lucky));
+      }
+    };
+    void (async () => {
+      try {
+        if (!await localSearchAvailable(controller.signal)) {
+          fallback();
           return;
         }
-        setError(t('engineInvalidResponse'));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
+        const result = await searchWeb(query, category, page, controller.signal);
+        if (!controller.signal.aborted) {
+          setPayload(result);
+          setLoading(false);
+        }
+      } catch (cause: unknown) {
+        if (controller.signal.aborted) return;
+        if (!(cause instanceof SearchEngineError)) console.error('Local search failed:', cause);
+        fallback();
+      }
+    })();
     return () => controller.abort();
-  }, [query, category, page, retry, t]);
+  }, [query, category, page, lucky, language]);
 
   useEffect(() => {
     if (!lucky || loading || !payload?.results[0]) return;
@@ -203,18 +206,6 @@ export default function ResultsView({
               })
               : t('searchResults')}
         </p>
-
-        {error && (
-          <section className="notice" role="alert">
-            <h2>{t('localSearchUnavailable')}</h2>
-            <p>{error}</p>
-            <p>{t('searchStartHint')}</p>
-            <pre><code>{'npm run prepare-search\n'}docker compose up -d</code></pre>
-            <button className="gbtn" type="button" onClick={() => setRetry((current) => current + 1)}>
-              {t('retry')}
-            </button>
-          </section>
-        )}
 
         {loading && (
           <div aria-label={t('loading')} aria-busy="true">
