@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import type { LanguageCode } from '@/i18n';
 
 export interface LegalSection {

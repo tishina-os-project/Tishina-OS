@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import HomeView from '@/components/HomeView';
 import type { Category, Route } from '@/router';
 

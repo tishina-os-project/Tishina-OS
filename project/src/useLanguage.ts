@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { useContext } from 'react';
 import { LanguageContext, type LanguageContextValue } from '@/language-context';
 

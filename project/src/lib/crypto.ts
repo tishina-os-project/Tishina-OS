@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 const text = new TextEncoder();
 
 function bytesToB64(bytes: Uint8Array): string {

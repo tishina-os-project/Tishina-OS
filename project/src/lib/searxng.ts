@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { SEARXNG_ORIGIN } from '@/lib/config';
 import type { Category } from '@/router';
 

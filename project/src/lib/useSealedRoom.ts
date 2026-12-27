@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinRoom } from 'trystero';
 import {

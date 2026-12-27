@@ -1,4 +1,5 @@
-﻿export const LANGUAGES = [
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
+export const LANGUAGES = [
   { code: 'bg', nativeName: 'Български', locale: 'bg-BG' },
   { code: 'ru', nativeName: 'Русский', locale: 'ru-RU' },
   { code: 'uk', nativeName: 'Українська', locale: 'uk-UA' },

@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 try {
   let theme = localStorage.getItem('tishina-theme');
   if (theme !== 'classic' && theme !== 'obsidian') {

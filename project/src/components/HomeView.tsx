@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { useState, useRef } from 'react';
 import Wordmark from '@/components/Wordmark';
 import HeaderTools from '@/components/HeaderTools';

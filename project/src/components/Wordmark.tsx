@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { useLanguage } from '@/useLanguage';
 
 const LETTERS = ['T', 'i', 's', 'h', 'i', 'n', 'a'];

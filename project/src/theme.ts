@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { createContext } from 'react';
 
 export type ThemeName = 'classic' | 'obsidian';

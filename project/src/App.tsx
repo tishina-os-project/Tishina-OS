@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ThemeProvider } from '@/ThemeProvider';
 import { LANGUAGES } from '@/i18n';

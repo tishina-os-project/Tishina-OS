@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { useContext } from 'react';
 import { ThemeContext, type ThemeContextValue } from '@/theme';
 

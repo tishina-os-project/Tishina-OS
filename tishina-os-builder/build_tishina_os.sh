@@ -1,4 +1,5 @@
 ﻿#!/usr/bin/env bash
+# Създадено от Георги Пенчев / Created by Georgi Penchev
 set -Eeuo pipefail
 umask 022
 

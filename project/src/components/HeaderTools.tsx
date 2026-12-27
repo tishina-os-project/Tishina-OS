@@ -1,3 +1,4 @@
+﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
 import { useState } from 'react';
 import { Languages, Moon, Sun } from 'lucide-react';
 import { LANGUAGES } from '@/i18n';
