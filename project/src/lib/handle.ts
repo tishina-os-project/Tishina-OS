@@ -1,4 +1,4 @@
-﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
+﻿/*! Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components */
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 function encodeCrockford(bytes: Uint8Array): string {

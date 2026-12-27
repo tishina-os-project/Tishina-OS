@@ -1,4 +1,4 @@
-﻿/*! Създадено от Георги Пенчев / Created by Georgi Penchev */
+﻿/*! Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { LANGUAGES, translate, type LanguageCode, type MessageKey, type TranslationValues } from '@/i18n';
 import { LanguageContext } from '@/language-context';
