@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Tishina-OS Official Icon</title>
+  <desc>Original vector icon created for Tishina-OS Project on 2026-12-25. All rights reserved to Tishina-OS Project.</desc>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1e3a8a"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dbeafe"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="9"/>
+      <feOffset dy="8"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope=".28"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="3" y="3" width="506" height="506" rx="112" fill="url(#background)" stroke="#60a5fa" stroke-width="6"/>
+  <path d="M256 70 C208 101 151 115 83 126 V236 C83 331 143 396 256 444 C369 396 429 331 429 236 V126 C361 115 304 101 256 70 Z" fill="url(#shield)" filter="url(#shadow)"/>
+  <path d="M171 170 H341 Q349 170 349 178 V207 Q349 215 341 215 H280 V340 Q280 348 272 348 H240 Q232 348 232 340 V215 H171 Q163 215 163 207 V178 Q163 170 171 170 Z" fill="#1d4ed8"/>
+</svg>
