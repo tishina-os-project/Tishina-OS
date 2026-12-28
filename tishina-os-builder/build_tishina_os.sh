@@ -161,18 +161,24 @@ case "$(dpkg --print-architecture)" in
   *) die "Portmaster installer is not configured for architecture $(dpkg --print-architecture)." ;;
 esac
 PORTMASTER_INSTALLER="${TEMP_DIR}/portmaster-installer.deb"
-curl --fail --silent --show-error --location --retry 3 \
+PORTMASTER_INSTALLED=0
+if curl --fail --silent --show-error --location --retry 3 \
   "${PORTMASTER_DISTRIBUTION}/linux_amd64/packages/portmaster-installer.deb" \
-  --output "${PORTMASTER_INSTALLER}"
-apt-get install -y --no-install-recommends "${PORTMASTER_INSTALLER}"
-[[ -x /opt/safing/portmaster/portmaster-start ]] ||
-  die "Portmaster installer did not provide /opt/safing/portmaster/portmaster-start."
+  --output "${PORTMASTER_INSTALLER}"; then
+  apt-get install -y --no-install-recommends "${PORTMASTER_INSTALLER}"
+  [[ -x /opt/safing/portmaster/portmaster-start ]] ||
+    die "Portmaster installer did not provide /opt/safing/portmaster/portmaster-start."
+  PORTMASTER_INSTALLED=1
+else
+  printf 'WARNING: Portmaster download failed; continuing without installing Portmaster.\n' >&2
+fi
 
-log "Enabling Portmaster tracker filters and preserving UFW inbound policy"
-install -d -m 0755 /opt/safing/portmaster
-PORTMASTER_CONFIG="/opt/safing/portmaster/config.json"
-if [[ -f "${PORTMASTER_CONFIG}" ]]; then
-  jq -e '
+if [[ "${PORTMASTER_INSTALLED}" -eq 1 ]]; then
+  log "Enabling Portmaster tracker filters and preserving UFW inbound policy"
+  install -d -m 0755 /opt/safing/portmaster
+  PORTMASTER_CONFIG="/opt/safing/portmaster/config.json"
+  if [[ -f "${PORTMASTER_CONFIG}" ]]; then
+    jq -e '
     if (.filter == null or (.filter | type == "object")) then
       .filter = ((.filter // {}) + {
         "blockInbound": false,
@@ -182,10 +188,10 @@ if [[ -f "${PORTMASTER_CONFIG}" ]]; then
     else
       error("filter configuration must be a JSON object")
     end
-  ' "${PORTMASTER_CONFIG}" > "${TEMP_DIR}/portmaster-config.json" ||
-    die "Could not safely update the existing Portmaster configuration."
-else
-  cat > "${TEMP_DIR}/portmaster-config.json" <<'PORTMASTER_CONFIG_JSON'
+    ' "${PORTMASTER_CONFIG}" > "${TEMP_DIR}/portmaster-config.json" ||
+      die "Could not safely update the existing Portmaster configuration."
+  else
+    cat > "${TEMP_DIR}/portmaster-config.json" <<'PORTMASTER_CONFIG_JSON'
 {
   "filter": {
     "blockInbound": false,
@@ -194,8 +200,9 @@ else
   }
 }
 PORTMASTER_CONFIG_JSON
+  fi
+  install -m 0600 "${TEMP_DIR}/portmaster-config.json" "${PORTMASTER_CONFIG}"
 fi
-install -m 0600 "${TEMP_DIR}/portmaster-config.json" "${PORTMASTER_CONFIG}"
 
 log "Adding the signed Yggdrasil package repository"
 curl --fail --silent --show-error --location \
@@ -1006,7 +1013,9 @@ systemctl --root=/ enable docker.service
 systemctl --root=/ enable nginx.service
 systemctl --root=/ enable tishina-search.service
 systemctl --root=/ enable tor@default.service
-systemctl --root=/ enable portmaster.service
+if [[ "${PORTMASTER_INSTALLED}" -eq 1 ]]; then
+  systemctl --root=/ enable portmaster.service
+fi
 systemctl --root=/ enable tishina-yggdrasil-init.service
 systemctl --root=/ disable yggdrasil.service || true
 
@@ -1016,7 +1025,8 @@ Tishina OS base configuration is staged.
 
 After installation:
   1. Open LibreWolf; its homepage is http://127.0.0.1:4173/.
-  2. Check services with: systemctl status tishina-tor-lockdown tishina-search tor@default ufw portmaster
+  2. Check services with: systemctl status tishina-tor-lockdown tishina-search tor@default ufw
+     If Portmaster was installed, also check: systemctl status portmaster
 
 Direct networking and Yggdrasil enrollment are blocked by the Tor-only firewall.
 This configuration is unverified and does not guarantee anonymity or prevent every leak.

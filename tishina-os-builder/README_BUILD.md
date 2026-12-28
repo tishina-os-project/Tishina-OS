@@ -27,6 +27,9 @@ increase peak disk usage; the build needs sufficient free space.
 The build is not limited to Debian `main`: LibreWolf and the required newer
 Yggdrasil come from external repositories, Portmaster comes from its vendor,
 and the ISO includes packages from Debian `non-free-firmware`.
+Downloads of the Yggdrasil repository key and Tor Browser files and signing key
+are required and still stop the build on failure. `npm ci` and the SearXNG and
+gateway image downloads also require their respective sources to be available.
 
 The `Build Tishina OS ISO` workflow can also be started manually with a new
 release tag. Images larger than 1.9 GiB are uploaded as numbered
@@ -69,8 +72,11 @@ an isolated environment before use. Secure Boot may need to be disabled.
   the first Tor relay and network provider can see the device's IP address.
   Root or processes able to assume the Tor user's UID can bypass UID-based
   restrictions. Verify it in an isolated environment before relying on it.
-- Safing Portmaster is installed from Safing's current Debian installer and
-  enabled as a system service. Its global filter lists (`TRAC`, `MAL`, `BAD`,
+- Safing Portmaster is optional. If its installer download fails, the build
+  warns and continues without installing or enabling it; an installation or
+  configuration error still fails the build. When downloaded successfully,
+  it is installed from Safing's current Debian installer and enabled as a
+  system service. Its global filter lists (`TRAC`, `MAL`, `BAD`,
   and `UNBREAK`) are enabled in its initial configuration to block known
   trackers, malware, and unwanted domains. Portmaster's global inbound-block
   option remains off. The Portmaster service is ordered after UFW at boot so
@@ -289,7 +295,7 @@ PY
 - LibreWolf homepage: `http://127.0.0.1:4173/`
 - Local SearXNG API: `http://127.0.0.1:8080/`
 - Docker stack: `systemctl status tishina-search`
-- Portmaster core: `systemctl status portmaster`
+- Portmaster core (if installed): `systemctl status portmaster`
 - Embedded release verification key (signed Cubic builds only):
   `/usr/share/tishina/release-public-key.asc`
 - Tor daemon SOCKS proxy: `127.0.0.1:9050`
