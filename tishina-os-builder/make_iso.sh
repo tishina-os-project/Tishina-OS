@@ -115,10 +115,10 @@ rm -rf -- "${BUILD_DIR}/web"
 
 skopeo --override-os linux --override-arch amd64 copy \
   "docker://${SEARX_IMAGE}" \
-  "docker-archive:${INCLUDE}/usr/share/tishina/search-images/searxng.tar:tishina/searxng:bundled"
+  "docker-archive:${INCLUDE}/usr/share/tishina/search-images/searxng.tar:docker.io/tishina/searxng:bundled"
 skopeo --override-os linux --override-arch amd64 copy \
   "docker://${NGINX_IMAGE}" \
-  "docker-archive:${INCLUDE}/usr/share/tishina/search-images/gateway.tar:tishina/search-gateway:bundled"
+  "docker-archive:${INCLUDE}/usr/share/tishina/search-images/gateway.tar:docker.io/tishina/search-gateway:bundled"
 python3 - "${INCLUDE}/usr/share/tishina/search-images" <<'IMAGE_IDS'
 import hashlib
 import json
@@ -127,7 +127,7 @@ import sys
 import tarfile
 
 directory = Path(sys.argv[1])
-for name, tag in (("searxng", "tishina/searxng:bundled"), ("gateway", "tishina/search-gateway:bundled")):
+for name, tag in (("searxng", "docker.io/tishina/searxng:bundled"), ("gateway", "docker.io/tishina/search-gateway:bundled")):
     with tarfile.open(directory / f"{name}.tar", "r:") as archive:
         manifest = json.load(archive.extractfile("manifest.json"))
         if len(manifest) != 1 or tag not in (manifest[0].get("RepoTags") or []):
