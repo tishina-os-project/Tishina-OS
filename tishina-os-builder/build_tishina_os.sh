@@ -207,11 +207,11 @@ extrepo enable librewolf
 extrepo update librewolf
 apt-get update
 
-if apt-cache show docker-compose-v2 2>/dev/null | grep -q '^Package: docker-compose-v2$'; then
+if apt-cache show docker-compose-v2 2>/dev/null | grep '^Package: docker-compose-v2$' >/dev/null; then
   COMPOSE_PACKAGE="docker-compose-v2"
-elif apt-cache show docker-compose-plugin 2>/dev/null | grep -q '^Package: docker-compose-plugin$'; then
+elif apt-cache show docker-compose-plugin 2>/dev/null | grep '^Package: docker-compose-plugin$' >/dev/null; then
   COMPOSE_PACKAGE="docker-compose-plugin"
-elif apt-cache show docker-compose 2>/dev/null | grep -q '^Package: docker-compose$'; then
+elif apt-cache show docker-compose 2>/dev/null | grep '^Package: docker-compose$' >/dev/null; then
   COMPOSE_PACKAGE="docker-compose"
 else
   die "No Docker Compose package is available from the configured apt repositories."

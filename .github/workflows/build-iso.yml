@@ -81,7 +81,7 @@ jobs:
               raise SystemExit("SHA3-512 checksum mismatch.")
           PY
           assets=("$iso.sha3-512" "$iso.sha256")
-          if (( $(stat -c '%s' "$iso") >= 2147483648 )); then
+          if (( $(stat -c '%s' "$iso") * 10 > 19 * 1024 * 1024 * 1024 )); then
             split --bytes=1900M --numeric-suffixes=1 --suffix-length=3 -- "$iso" "$iso.part"
             parts=("$iso".part[0-9][0-9][0-9])
             (( ${#parts[@]} > 1 ))

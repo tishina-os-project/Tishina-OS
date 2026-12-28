@@ -23,7 +23,7 @@ source /etc/os-release
 [[ "${ID:-}" == "debian" && "${VERSION_CODENAME:-}" == "bookworm" ]] ||
   die "A Debian Bookworm build environment is required."
 [[ "$(dpkg --print-architecture)" == "amd64" ]] || die "The build environment must be amd64."
-for command in lb npm node skopeo python3 xorriso mksquashfs; do
+for command in lb npm node skopeo python3 tar xorriso mksquashfs; do
   command -v "${command}" >/dev/null || die "Missing required command: ${command}"
 done
 [[ -d "${OUTPUT_DIR}" ]] || die "Output directory does not exist: ${OUTPUT_DIR}"
@@ -98,28 +98,30 @@ keyutils
 INSTALLER_CRYPTO
 
 readonly INCLUDE="${BUILD_DIR}/config/includes.chroot"
-install -d "${INCLUDE}/tmp/tishina-input/project/nginx" \
-  "${INCLUDE}/tmp/tishina-input/project/searxng" \
-  "${INCLUDE}/tmp/tishina-input/tishina-os-builder" \
-  "${INCLUDE}/usr/share/tishina/search-images" \
+readonly INPUT="${INCLUDE}/tmp/tishina-input"
+install -d "${INPUT}/project/nginx" \
+  "${INPUT}/project/searxng" \
+  "${INPUT}/tishina-os-builder" \
+  "${INPUT}/search-images" \
+  "${INCLUDE}/usr/local/share" \
   "${INCLUDE}/usr/share/applications" \
   "${INCLUDE}/usr/local/sbin" \
   "${INCLUDE}/etc/systemd/system/tishina-search.service.d"
-cp -a "${BUILD_DIR}/web/dist" "${INCLUDE}/tmp/tishina-input/project/"
-install -m 0644 "${APP_DIR}/docker-compose.yml" "${INCLUDE}/tmp/tishina-input/project/docker-compose.yml"
-install -m 0644 "${APP_DIR}/nginx/searxng.conf" "${INCLUDE}/tmp/tishina-input/project/nginx/searxng.conf"
-install -m 0644 "${APP_DIR}/searxng/settings.yml" "${INCLUDE}/tmp/tishina-input/project/searxng/settings.yml"
+cp -a "${BUILD_DIR}/web/dist" "${INPUT}/project/"
+install -m 0644 "${APP_DIR}/docker-compose.yml" "${INPUT}/project/docker-compose.yml"
+install -m 0644 "${APP_DIR}/nginx/searxng.conf" "${INPUT}/project/nginx/searxng.conf"
+install -m 0644 "${APP_DIR}/searxng/settings.yml" "${INPUT}/project/searxng/settings.yml"
 install -m 0755 "${SCRIPT_DIR}/build_tishina_os.sh" "${SCRIPT_DIR}/prepare_search_key.sh" \
-  "${INCLUDE}/tmp/tishina-input/tishina-os-builder/"
+  "${INPUT}/tishina-os-builder/"
 rm -rf -- "${BUILD_DIR}/web"
 
 skopeo --override-os linux --override-arch amd64 copy \
   "docker://${SEARX_IMAGE}" \
-  "docker-archive:${INCLUDE}/usr/share/tishina/search-images/searxng.tar:docker.io/tishina/searxng:bundled"
+  "docker-archive:${INPUT}/search-images/searxng.tar:docker.io/tishina/searxng:bundled"
 skopeo --override-os linux --override-arch amd64 copy \
   "docker://${NGINX_IMAGE}" \
-  "docker-archive:${INCLUDE}/usr/share/tishina/search-images/gateway.tar:docker.io/tishina/search-gateway:bundled"
-python3 - "${INCLUDE}/usr/share/tishina/search-images" <<'IMAGE_IDS'
+  "docker-archive:${INPUT}/search-images/gateway.tar:docker.io/tishina/search-gateway:bundled"
+python3 - "${INPUT}/search-images" <<'IMAGE_IDS'
 import hashlib
 import json
 from pathlib import Path
@@ -138,6 +140,8 @@ for name, tag in (("searxng", "docker.io/tishina/searxng:bundled"), ("gateway", 
         digest = hashlib.sha256(config.read()).hexdigest()
     (directory / f"{name}.id").write_text(f"sha256:{digest}\n", encoding="ascii")
 IMAGE_IDS
+
+tar -C "${INCLUDE}/tmp" -cf "${INCLUDE}/usr/local/share/tishina-build-input.tar" tishina-input
 
 cat > "${INCLUDE}/usr/local/sbin/tishina-load-search-images" <<'IMAGE_LOADER'
 #!/usr/bin/env bash
@@ -196,7 +200,35 @@ INSTALLER_DESKTOP
 cat > config/hooks/live/090-tishina.hook.chroot <<'CHROOT_HOOK'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-TISHINA_UNSIGNED_IMAGE=1 bash /tmp/tishina-input/tishina-os-builder/build_tishina_os.sh
+input=/tmp/tishina-input
+backup=/usr/local/share/tishina-build-input.tar
+files=(
+  tishina-os-builder/build_tishina_os.sh
+  tishina-os-builder/prepare_search_key.sh
+  project/dist/index.html
+  project/docker-compose.yml
+  project/nginx/searxng.conf
+  project/searxng/settings.yml
+  search-images/searxng.tar
+  search-images/searxng.id
+  search-images/gateway.tar
+  search-images/gateway.id
+)
+for file in "${files[@]}"; do
+  if [[ ! -s "${input}/${file}" ]]; then
+    printf 'Restoring missing chroot build inputs from %s\n' "${backup}" >&2
+    [[ -s "${backup}" ]] || { printf 'Missing chroot input archive: %s\n' "${backup}" >&2; exit 1; }
+    tar -xf "${backup}" -C /tmp
+    break
+  fi
+done
+for file in "${files[@]}"; do
+  [[ -s "${input}/${file}" ]] || { printf 'Missing chroot input: %s\n' "${file}" >&2; exit 1; }
+done
+install -d /usr/share/tishina
+mv -- "${input}/search-images" /usr/share/tishina/search-images
+TISHINA_UNSIGNED_IMAGE=1 TISHINA_APP_DIR="${input}/project" \
+  bash "${input}/tishina-os-builder/build_tishina_os.sh"
 python3 - /opt/tishina/search/docker-compose.yml <<'COMPOSE_IMAGES'
 from pathlib import Path
 import sys
@@ -212,7 +244,8 @@ for old, new in {
     text = text.replace(old, new, 1)
 path.write_text(text, encoding="utf-8")
 COMPOSE_IMAGES
-rm -rf -- /tmp/tishina-input
+rm -rf -- "${input}"
+rm -f -- "${backup}"
 truncate -s 0 /etc/machine-id
 rm -f -- /var/lib/dbus/machine-id
 CHROOT_HOOK

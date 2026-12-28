@@ -21,11 +21,12 @@ The script builds the web app in a temporary workspace and writes
 root. It refuses to overwrite existing outputs and reports the retained
 live-build directory; use live-build's cleanup before removing it. It downloads
 the search container images during the build so the configured firewall does
-not require them to be pulled at runtime.
+not require them to be pulled at runtime. Temporary copies of the chroot inputs
+increase peak disk usage; the build needs sufficient free space.
 
 The `Build Tishina OS ISO` workflow can also be started manually with a new
-release tag. GitHub limits each release asset to less than 2 GiB; larger images
-are uploaded as numbered `.iso.part001`, `.iso.part002`, etc. Download all
+release tag. Images larger than 1.9 GiB are uploaded as numbered
+`.iso.part001`, `.iso.part002`, etc. Download all
 parts and reconstruct the image in order before verifying its checksums:
 
 ```bash
