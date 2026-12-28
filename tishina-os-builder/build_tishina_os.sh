@@ -12,6 +12,7 @@ readonly PORTMASTER_DISTRIBUTION="https://updates.safing.io/latest"
 readonly RELEASE_PUBLIC_KEY="${TISHINA_RELEASE_PUBLIC_KEY:-${SCRIPT_DIR}/release-public-key.asc}"
 readonly WEB_ROOT="/opt/tishina/web"
 readonly SEARCH_ROOT="/opt/tishina/search"
+readonly OFFLINE_CHROOT="${TISHINA_OFFLINE_CHROOT:-1}"
 
 TEMP_DIR="$(mktemp -d)"
 HAD_POLICY_RC=0
@@ -47,6 +48,8 @@ log() {
 command -v apt-get >/dev/null || die "This script requires an apt-based Linux system."
 command -v systemctl >/dev/null || die "systemd is required."
 command -v systemd-detect-virt >/dev/null || die "systemd-detect-virt is required for the chroot safety check."
+[[ "${OFFLINE_CHROOT}" == "0" || "${OFFLINE_CHROOT}" == "1" ]] ||
+  die "TISHINA_OFFLINE_CHROOT must be 0 or 1."
 
 if [[ "${TISHINA_ALLOW_HOST_INSTALL:-0}" != "1" ]] &&
   ! systemd-detect-virt --quiet --chroot; then
@@ -87,18 +90,33 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 
-log "Installing base tools and desktop components"
-apt-get update
-apt-get install -y --no-install-recommends \
-  ca-certificates curl gnupg jq openssl python3 xz-utils \
-  extrepo ufw nftables systemd-resolved \
-  tor torsocks \
-  nginx docker.io \
-  plymouth plymouth-themes \
-  dconf-cli gnome-themes-extra adwaita-icon-theme \
-  vlc audacious ristretto viewnior \
-  libreoffice-writer libreoffice-calc libreoffice-impress \
+base_packages=(
+  ca-certificates curl gnupg jq openssl python3 xz-utils
+  extrepo ufw nftables systemd-resolved
+  tor torsocks
+  nginx docker.io
+  plymouth plymouth-themes
+  dconf-cli gnome-themes-extra adwaita-icon-theme
+  vlc audacious ristretto viewnior
+  libreoffice-writer libreoffice-calc libreoffice-impress
   xfce4-terminal geany git
+)
+log "Installing base tools and desktop components"
+if [[ "${OFFLINE_CHROOT}" == "1" ]]; then
+  missing_packages=()
+  for package in "${base_packages[@]}" firefox-esr docker-compose; do
+    if [[ "$(dpkg-query -W -f='${Status}' "${package}" 2>/dev/null)" != "install ok installed" ]]; then
+      missing_packages+=("${package}")
+    fi
+  done
+  if (( ${#missing_packages[@]} )); then
+    apt-get install -y --no-download --no-install-recommends "${missing_packages[@]}" ||
+      die "Required packages are not installed or available in the local APT cache."
+  fi
+else
+  apt-get update
+  apt-get install -y --no-install-recommends "${base_packages[@]}"
+fi
 
 install -d -m 0755 /usr/share/applications
 cat > /usr/share/applications/tishina-photos.desktop <<'PHOTOS_DESKTOP'
@@ -160,7 +178,9 @@ case "$(dpkg --print-architecture)" in
 esac
 PORTMASTER_INSTALLER="${TEMP_DIR}/portmaster-installer.deb"
 PORTMASTER_INSTALLED=0
-if curl --fail --silent --show-error --location --retry 3 \
+if [[ "${OFFLINE_CHROOT}" == "1" ]]; then
+  printf 'WARNING: Portmaster download skipped in offline chroot mode.\n' >&2
+elif curl --fail --silent --show-error --location --retry 3 \
   "${PORTMASTER_DISTRIBUTION}/linux_amd64/packages/portmaster-installer.deb" \
   --output "${PORTMASTER_INSTALLER}"; then
   apt-get install -y --no-install-recommends "${PORTMASTER_INSTALLER}"
@@ -202,27 +222,34 @@ PORTMASTER_CONFIG_JSON
   install -m 0600 "${TEMP_DIR}/portmaster-config.json" "${PORTMASTER_CONFIG}"
 fi
 
-log "Adding LibreWolf's Debian-family repository"
-extrepo enable librewolf
-extrepo update librewolf
-apt-get update
-
-if apt-cache show docker-compose-v2 2>/dev/null | grep '^Package: docker-compose-v2$' >/dev/null; then
-  COMPOSE_PACKAGE="docker-compose-v2"
-elif apt-cache show docker-compose-plugin 2>/dev/null | grep '^Package: docker-compose-plugin$' >/dev/null; then
-  COMPOSE_PACKAGE="docker-compose-plugin"
-elif apt-cache show docker-compose 2>/dev/null | grep '^Package: docker-compose$' >/dev/null; then
-  COMPOSE_PACKAGE="docker-compose"
+if [[ "${OFFLINE_CHROOT}" == "1" ]]; then
+  printf 'WARNING: LibreWolf repository skipped in offline chroot mode; using Firefox ESR.\n' >&2
 else
-  die "No Docker Compose package is available from the configured apt repositories."
-fi
+  log "Installing LibreWolf"
+  if extrepo enable librewolf && extrepo update librewolf && apt-get update &&
+    apt-get install -y --no-install-recommends librewolf; then
+    log "LibreWolf installed"
+  else
+    printf 'WARNING: LibreWolf installation failed; using Firefox ESR.\n' >&2
+    apt-get install -y --no-install-recommends firefox-esr
+  fi
 
-log "Installing LibreWolf and Docker Compose"
-apt-get install -y --no-install-recommends librewolf "${COMPOSE_PACKAGE}"
+  if apt-cache show docker-compose-v2 2>/dev/null | grep '^Package: docker-compose-v2$' >/dev/null; then
+    COMPOSE_PACKAGE="docker-compose-v2"
+  elif apt-cache show docker-compose-plugin 2>/dev/null | grep '^Package: docker-compose-plugin$' >/dev/null; then
+    COMPOSE_PACKAGE="docker-compose-plugin"
+  elif apt-cache show docker-compose 2>/dev/null | grep '^Package: docker-compose$' >/dev/null; then
+    COMPOSE_PACKAGE="docker-compose"
+  else
+    die "No Docker Compose package is available from the configured apt repositories."
+  fi
+  apt-get install -y --no-install-recommends "${COMPOSE_PACKAGE}"
+fi
 
 log "Attempting to install Yggdrasil from configured repositories"
 YGGDRASIL_SUPPORTED=0
-if apt-get install -y --no-install-recommends yggdrasil; then
+if { [[ "${OFFLINE_CHROOT}" == "1" ]] && apt-get install -y --no-download --no-install-recommends yggdrasil; } ||
+  { [[ "${OFFLINE_CHROOT}" == "0" ]] && apt-get install -y --no-install-recommends yggdrasil; }; then
   if YGGDRASIL_VERSION="$(yggdrasil -version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)" &&
     [[ -n "${YGGDRASIL_VERSION}" ]] &&
     dpkg --compare-versions "${YGGDRASIL_VERSION}" ge 0.5.14; then
@@ -242,7 +269,9 @@ case "$(dpkg --print-architecture)" in
 esac
 
 TOR_BROWSER_DOWNLOADED=0
-if TOR_VERSION="$(
+if [[ "${OFFLINE_CHROOT}" == "1" ]]; then
+  printf 'WARNING: Tor Browser download skipped in offline chroot mode.\n' >&2
+elif TOR_VERSION="$(
   curl --fail --silent --show-error --location "${TOR_DISTRIBUTION}/" |
     grep -oE 'href="[0-9]+\.[0-9]+(\.[0-9]+)?/' |
     cut -d '"' -f 2 |
@@ -671,9 +700,8 @@ else
   die "Docker Compose could not be invoked for configuration validation."
 fi
 
-log "Configuring LibreWolf to use Tor"
-install -d -m 0755 /usr/lib/librewolf/distribution
-cat > /usr/lib/librewolf/distribution/policies.json <<'LIBREWOLF_POLICY'
+log "Configuring installed browsers to use Tor"
+cat > "${TEMP_DIR}/browser-policies.json" <<'BROWSER_POLICY'
 {
   "policies": {
     "Homepage": {
@@ -700,7 +728,16 @@ cat > /usr/lib/librewolf/distribution/policies.json <<'LIBREWOLF_POLICY'
     "DisableTelemetry": true
   }
 }
-LIBREWOLF_POLICY
+BROWSER_POLICY
+if command -v librewolf >/dev/null 2>&1; then
+  install -d -m 0755 /usr/lib/librewolf/distribution
+  install -m 0644 "${TEMP_DIR}/browser-policies.json" /usr/lib/librewolf/distribution/policies.json
+fi
+if command -v firefox-esr >/dev/null 2>&1; then
+  install -d -m 0755 /etc/firefox-esr/policies /usr/lib/firefox-esr/distribution
+  install -m 0644 "${TEMP_DIR}/browser-policies.json" /etc/firefox-esr/policies/policies.json
+  install -m 0644 "${TEMP_DIR}/browser-policies.json" /usr/lib/firefox-esr/distribution/policies.json
+fi
 
 log "Configuring Tor daemon for explicit per-app use"
 install -d -m 0755 /etc/tor/torrc.d
@@ -1026,7 +1063,7 @@ cat <<'FINISHED'
 Tishina OS base configuration is staged.
 
 After installation:
-  1. Open LibreWolf; its homepage is http://127.0.0.1:4173/.
+  1. Open Firefox ESR or LibreWolf; its homepage is http://127.0.0.1:4173/.
   2. Check services with: systemctl status tishina-tor-lockdown tishina-search tor@default ufw
      If Portmaster was installed, also check: systemctl status portmaster
 

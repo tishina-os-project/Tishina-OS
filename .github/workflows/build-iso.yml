@@ -48,7 +48,7 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y --no-install-recommends \
-                live-build debootstrap xorriso squashfs-tools apt-utils \
+                live-build debootstrap xorriso squashfs-tools apt-utils apt-cacher-ng \
                 grub-pc-bin grub-efi-amd64-bin syslinux syslinux-common isolinux \
                 mtools dosfstools ca-certificates skopeo python3 curl gnupg
               bash tishina-os-builder/make_iso.sh

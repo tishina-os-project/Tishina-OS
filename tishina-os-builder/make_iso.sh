@@ -23,9 +23,10 @@ source /etc/os-release
 [[ "${ID:-}" == "debian" && "${VERSION_CODENAME:-}" == "bookworm" ]] ||
   die "A Debian Bookworm build environment is required."
 [[ "$(dpkg --print-architecture)" == "amd64" ]] || die "The build environment must be amd64."
-for command in lb npm node skopeo python3 tar xorriso mksquashfs; do
+for command in lb npm node skopeo python3 tar xorriso mksquashfs apt-cacher-ng setpriv; do
   command -v "${command}" >/dev/null || die "Missing required command: ${command}"
 done
+getent passwd apt-cacher-ng >/dev/null || die "The apt-cacher-ng system user is missing."
 [[ -d "${OUTPUT_DIR}" ]] || die "Output directory does not exist: ${OUTPUT_DIR}"
 for output in "${ISO_NAME}" "${ISO_NAME}.sha3-512" "${ISO_NAME}.sha256"; do
   [[ ! -e "${OUTPUT_DIR}/${output}" ]] || die "Refusing to overwrite ${OUTPUT_DIR}/${output}."
@@ -37,7 +38,22 @@ grep -Fq "image: nginx:1.27-alpine" "${SCRIPT_DIR}/build_tishina_os.sh" ||
 
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tishina-iso.XXXXXXXX")"
 printf 'Build workspace: %s\n' "${BUILD_DIR}"
-trap 'status=$?; if [[ $status -ne 0 ]]; then printf "Build failed; workspace retained at %s\n" "${BUILD_DIR}" >&2; fi' EXIT
+PROXY_DIR=""
+PROXY_PID=""
+cleanup() {
+  local status=$?
+  if [[ -n "${PROXY_PID}" ]]; then
+    kill "${PROXY_PID}" 2>/dev/null || true
+    wait "${PROXY_PID}" 2>/dev/null || true
+  fi
+  if [[ -n "${PROXY_DIR}" ]]; then
+    rm -rf -- "${PROXY_DIR}"
+  fi
+  if [[ ${status} -ne 0 ]]; then
+    printf 'Build failed; workspace retained at %s\n' "${BUILD_DIR}" >&2
+  fi
+}
+trap cleanup EXIT
 
 install -d "${BUILD_DIR}/web"
 cp -a "${APP_DIR}/package.json" "${APP_DIR}/package-lock.json" "${APP_DIR}/index.html" \
@@ -51,10 +67,18 @@ cp -a "${APP_DIR}/package.json" "${APP_DIR}/package-lock.json" "${APP_DIR}/index
 )
 
 cd "${BUILD_DIR}"
+PROXY_PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
+readonly APT_PROXY="http://127.0.0.1:${PROXY_PORT}"
 lb config \
   --mode debian \
   --distribution bookworm \
   --architecture amd64 \
+  --apt-http-proxy "${APT_PROXY}" \
+  --mirror-bootstrap "http://deb.debian.org/debian/" \
+  --mirror-chroot "http://deb.debian.org/debian/" \
+  --mirror-chroot-security "http://security.debian.org/debian-security/" \
+  --mirror-binary "http://deb.debian.org/debian/" \
+  --mirror-binary-security "http://security.debian.org/debian-security/" \
   --binary-image iso-hybrid \
   --bootloaders "syslinux grub-efi" \
   --archive-areas "main contrib non-free non-free-firmware" \
@@ -83,6 +107,38 @@ efibootmgr
 dosfstools
 firmware-linux
 firmware-iwlwifi
+ca-certificates
+curl
+gnupg
+jq
+openssl
+python3
+xz-utils
+extrepo
+ufw
+nftables
+systemd-resolved
+tor
+torsocks
+nginx
+docker.io
+docker-compose
+firefox-esr
+plymouth
+plymouth-themes
+dconf-cli
+gnome-themes-extra
+adwaita-icon-theme
+vlc
+audacious
+ristretto
+viewnior
+libreoffice-writer
+libreoffice-calc
+libreoffice-impress
+xfce4-terminal
+geany
+git
 PACKAGES
 cat > config/package-lists/installer-bios.list.binary <<'INSTALLER_BIOS'
 grub-pc
@@ -115,10 +171,10 @@ install -m 0755 "${SCRIPT_DIR}/build_tishina_os.sh" "${SCRIPT_DIR}/prepare_searc
   "${INPUT}/tishina-os-builder/"
 rm -rf -- "${BUILD_DIR}/web"
 
-skopeo --override-os linux --override-arch amd64 copy \
+skopeo --override-os linux --override-arch amd64 copy --retry-times 5 \
   "docker://${SEARX_IMAGE}" \
   "docker-archive:${INPUT}/search-images/searxng.tar:docker.io/tishina/searxng:bundled"
-skopeo --override-os linux --override-arch amd64 copy \
+skopeo --override-os linux --override-arch amd64 copy --retry-times 5 \
   "docker://${NGINX_IMAGE}" \
   "docker-archive:${INPUT}/search-images/gateway.tar:docker.io/tishina/search-gateway:bundled"
 python3 - "${INPUT}/search-images" <<'IMAGE_IDS'
@@ -227,7 +283,7 @@ for file in "${files[@]}"; do
 done
 install -d /usr/share/tishina
 mv -- "${input}/search-images" /usr/share/tishina/search-images
-TISHINA_UNSIGNED_IMAGE=1 TISHINA_APP_DIR="${input}/project" \
+TISHINA_UNSIGNED_IMAGE=1 TISHINA_OFFLINE_CHROOT=1 TISHINA_APP_DIR="${input}/project" \
   bash "${input}/tishina-os-builder/build_tishina_os.sh"
 python3 - /opt/tishina/search/docker-compose.yml <<'COMPOSE_IMAGES'
 from pathlib import Path
@@ -251,7 +307,51 @@ rm -f -- /var/lib/dbus/machine-id
 CHROOT_HOOK
 chmod 0755 config/hooks/live/090-tishina.hook.chroot
 
-lb build
+PROXY_DIR="$(mktemp -d /tmp/tishina-apt-proxy.XXXXXXXX)"
+install -d "${PROXY_DIR}/cache" "${PROXY_DIR}/log"
+cat > "${PROXY_DIR}/acng.conf" <<APT_PROXY_CONFIG
+CacheDir: ${PROXY_DIR}/cache
+LogDir: ${PROXY_DIR}/log
+BindAddress: 127.0.0.1
+Port: ${PROXY_PORT}
+ForeGround: 1
+ForceManaged: 1
+RedirMax: 5
+Remap-debian: http://deb.debian.org/debian ; http://deb.debian.org/debian
+Remap-security: http://security.debian.org/debian-security ; http://security.debian.org/debian-security
+APT_PROXY_CONFIG
+chown -R apt-cacher-ng:apt-cacher-ng "${PROXY_DIR}"
+setpriv --reuid=apt-cacher-ng --regid=apt-cacher-ng --init-groups \
+  apt-cacher-ng -c "${PROXY_DIR}" >"${BUILD_DIR}/apt-proxy.log" 2>&1 &
+PROXY_PID=$!
+python3 - "${PROXY_PORT}" "${PROXY_PID}" <<'PROXY_READY' ||
+  die "The local APT proxy failed to start; see ${BUILD_DIR}/apt-proxy.log."
+import os
+import socket
+import sys
+import time
+
+port, pid = map(int, sys.argv[1:])
+for _ in range(100):
+    try:
+        os.kill(pid, 0)
+        with socket.create_connection(("127.0.0.1", port), timeout=1) as connection:
+            connection.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
+            if connection.recv(16).startswith(b"HTTP/"):
+                break
+    except OSError:
+        pass
+    time.sleep(0.1)
+else:
+    raise SystemExit(1)
+PROXY_READY
+kill -0 "${PROXY_PID}" 2>/dev/null || die "The local APT proxy stopped unexpectedly."
+(
+  export http_proxy="${APT_PROXY}" HTTP_PROXY="${APT_PROXY}"
+  export https_proxy="${APT_PROXY}" HTTPS_PROXY="${APT_PROXY}"
+  export no_proxy="" NO_PROXY=""
+  lb build
+)
 [[ -s live-image-amd64.hybrid.iso ]] || die "live-build did not produce the expected hybrid ISO."
 python3 - live-image-amd64.hybrid.iso "${OUTPUT_DIR}/${ISO_NAME}" <<'CHECKSUMS'
 import hashlib

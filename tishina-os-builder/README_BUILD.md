@@ -1,7 +1,7 @@
 ﻿# Tishina OS build suite
 
 This suite prepares a Linux Mint or Debian-based Cubic chroot with Tishina
-branding, LibreWolf, Tor, optional Safing Portmaster and private-mesh tools,
+branding, Firefox ESR or LibreWolf, Tor, optional Safing Portmaster and private-mesh tools,
 Docker, and the local Tishina Search web app. The original customization
 script can be used with Cubic; `make_iso.sh` also configures live-build to
 produce a Debian Bookworm hybrid ISO.
@@ -9,7 +9,8 @@ produce a Debian Bookworm hybrid ISO.
 ## Automated ISO build
 
 On a disposable Debian Bookworm amd64 build machine, install Node.js 22,
-live-build, debootstrap, xorriso, squashfs-tools, skopeo, Python 3, and the
+live-build, debootstrap, xorriso, squashfs-tools, skopeo, apt-cacher-ng,
+util-linux (`setpriv`), Python 3, and the
 Syslinux/GRUB tools. Then run as root:
 
 ```bash
@@ -24,14 +25,21 @@ the search container images during the build so the configured firewall does
 not require them to be pulled at runtime. Temporary copies of the chroot inputs
 increase peak disk usage; the build needs sufficient free space.
 
-The build is not limited to Debian `main`: LibreWolf uses an external repository,
-Portmaster comes from its vendor, and the ISO includes Debian
-`non-free-firmware`. Yggdrasil installation is optional and uses configured
-repositories; the mesh tools require version 0.5.14 or newer. Debian Bookworm's
-0.4.7 package is too old for those tools. Tor Browser downloads are optional;
-if downloaded, its signature must still verify successfully. Package
-repositories, `npm ci`, and the SearXNG and gateway image downloads remain
-required and may stop the build when unavailable.
+The host needs network access and DNS for Debian repositories, `npm ci`, and
+the SearXNG and gateway image downloads; failures can still stop the build.
+For live-build, an APT caching proxy runs outside the chroot on loopback and
+resolves the Debian mirrors there. Required packages are installed by
+live-build before the customization hook. The proxy is stopped after the
+build, and is restricted to the configured Debian mirrors. Its log is retained
+in the build workspace.
+
+The ISO uses Firefox ESR and includes Debian `non-free-firmware`. In offline
+chroot mode the LibreWolf repository, Portmaster and Tor Browser downloads are
+skipped. Yggdrasil is optional and can only be installed from the local APT
+cache; the mesh tools require version 0.5.14 or newer. Debian Bookworm's 0.4.7
+package is too old for those tools. Firefox ESR and LibreWolf, when installed,
+receive the same Tor proxy and WebRTC preferences; these settings are not a
+substitute for privacy testing.
 
 The `Build Tishina OS ISO` workflow can also be started manually with a new
 release tag. Images larger than 1.9 GiB are uploaded as numbered
@@ -93,7 +101,7 @@ an isolated environment before use. Secure Boot may need to be disabled.
   active policy on the installed system.
 - The firewall blocks direct network access; it does not transparently route
   applications through Tor. Applications must use the system Tor SOCKS proxy.
-  LibreWolf, bundled Tor Browser, updates and other direct-network programs
+  Firefox ESR, LibreWolf, Tor Browser, updates and other direct-network programs
   may not work without additional configuration.
 - The SHA3-512 file detects changes to an ISO but does not prove who built it.
   For signed Cubic releases, the offline Ed25519 release key signs ISO files
@@ -173,11 +181,18 @@ directories. If you stage them elsewhere, set `TISHINA_APP_DIR` to the staged
    bash /tmp/tishina-input/tishina-os-builder/build_tishina_os.sh
    ```
 
-   The script installs packages, verifies the Tor Browser archive against its
-   pinned signing key if it was downloaded, configures UFW and Tor-only nftables rules, stages the
-   local search app and SearXNG Compose project, and enables services for the installed
-   system. It intentionally does not start Docker, UFW, Tor, Portmaster, or
-   Yggdrasil in Cubic's shared build environment.
+   The script defaults to offline chroot mode: required packages, including
+   Firefox ESR and Docker Compose, must already be installed or available in
+   the local APT cache. Otherwise it fails with an explicit error. LibreWolf,
+   Portmaster and Tor Browser are not downloaded in this mode.
+
+   For a Cubic chroot with working network and DNS, explicitly set
+   `TISHINA_OFFLINE_CHROOT=0` to try LibreWolf; Firefox ESR is installed if the
+   repository or LibreWolf installation fails. Portmaster and Tor Browser
+   downloads are optional; a downloaded Tor Browser archive must still pass
+   signature verification. In both modes the script configures UFW and
+   Tor-only nftables rules, stages the local search app and SearXNG Compose
+   project, and enables services without starting them in the chroot.
 
 5. Return to Cubic's project/options pages. Keep the source distribution's
    kernel and bootloader settings unless you have tested an alternative.
@@ -294,7 +309,7 @@ PY
 
 - The application menu includes VLC, Audacious, Ristretto, Viewnior, LibreOffice Writer,
   Calc and Impress, XFCE Terminal, Geany, Python 3 and Git Terminal.
-- LibreWolf homepage: `http://127.0.0.1:4173/`
+- Firefox ESR / LibreWolf homepage: `http://127.0.0.1:4173/`
 - Local SearXNG API: `http://127.0.0.1:8080/`
 - Docker stack: `systemctl status tishina-search`
 - Portmaster core (if installed): `systemctl status portmaster`
