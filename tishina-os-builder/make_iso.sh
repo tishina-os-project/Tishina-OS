@@ -28,7 +28,6 @@ for command in lb npm node skopeo python3 tar xorriso mksquashfs apt-cacher-ng s
 done
 python3 -c 'import os, socket, sys, time' ||
   die "Python 3 standard library modules required by the APT proxy check are unavailable."
-getent passwd apt-cacher-ng >/dev/null || die "The apt-cacher-ng system user is missing."
 [[ -d "${OUTPUT_DIR}" ]] || die "Output directory does not exist: ${OUTPUT_DIR}"
 for output in "${ISO_NAME}" "${ISO_NAME}.sha3-512" "${ISO_NAME}.sha256"; do
   [[ ! -e "${OUTPUT_DIR}/${output}" ]] || die "Refusing to overwrite ${OUTPUT_DIR}/${output}."
@@ -322,8 +321,7 @@ RedirMax: 5
 Remap-debian: http://deb.debian.org/debian ; http://deb.debian.org/debian
 Remap-security: http://security.debian.org/debian-security ; http://security.debian.org/debian-security
 APT_PROXY_CONFIG
-chown -R apt-cacher-ng:apt-cacher-ng "${PROXY_DIR}"
-setpriv --reuid=apt-cacher-ng --regid=apt-cacher-ng --init-groups \
+setpriv --bounding-set=-all,+net_bind_service --inh-caps=-all --ambient-caps=-all \
   apt-cacher-ng -c "${PROXY_DIR}" >"${BUILD_DIR}/apt-proxy.log" 2>&1 &
 PROXY_PID=$!
 if ! python3 - "${PROXY_PORT}" "${PROXY_PID}" <<'PY'
