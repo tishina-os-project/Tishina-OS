@@ -27,12 +27,14 @@ increase peak disk usage; the build needs sufficient free space.
 
 The host needs network access and DNS for Debian repositories, `npm ci`, and
 the SearXNG and gateway image downloads; failures can still stop the build.
-For live-build, an APT caching proxy runs outside the chroot on loopback and
-resolves the Debian mirrors there. Required packages are installed by
-live-build before the customization hook. The proxy is stopped after the
-build, and is restricted to the configured Debian mirrors. It runs as root in
-the disposable build environment with only `CAP_NET_BIND_SERVICE` in its
-capability bounding set. Its log is retained in the build workspace.
+For live-build, an APT caching proxy runs outside the chroot and resolves the
+Debian mirrors there. The build connects to it through loopback, but the proxy
+listens on all interfaces: use an isolated build environment and restrict
+access to its port. Required packages are installed by live-build before the
+customization hook. The proxy is stopped after the build and is restricted to
+the configured Debian mirrors. It runs as root in the disposable build
+environment with only `CAP_NET_BIND_SERVICE` in its capability bounding set.
+Its log is retained in the build workspace.
 
 The ISO uses Firefox ESR and includes Debian `non-free-firmware`. In offline
 chroot mode the LibreWolf repository, Portmaster and Tor Browser downloads are

@@ -313,7 +313,6 @@ install -d "${PROXY_DIR}/cache" "${PROXY_DIR}/log"
 cat > "${PROXY_DIR}/acng.conf" <<APT_PROXY_CONFIG
 CacheDir: ${PROXY_DIR}/cache
 LogDir: ${PROXY_DIR}/log
-BindAddress: 127.0.0.1
 Port: ${PROXY_PORT}
 ForeGround: 1
 ForceManaged: 1
@@ -321,6 +320,7 @@ RedirMax: 5
 Remap-debian: http://deb.debian.org/debian ; http://deb.debian.org/debian
 Remap-security: http://security.debian.org/debian-security ; http://security.debian.org/debian-security
 APT_PROXY_CONFIG
+printf 'WARNING: The build APT proxy listens on all interfaces; use an isolated build environment.\n' >&2
 setpriv --bounding-set=-all,+net_bind_service --inh-caps=-all --ambient-caps=-all \
   apt-cacher-ng -c "${PROXY_DIR}" >"${BUILD_DIR}/apt-proxy.log" 2>&1 &
 PROXY_PID=$!
