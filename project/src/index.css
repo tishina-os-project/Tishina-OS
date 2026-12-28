@@ -1005,6 +1005,8 @@ a {
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  touch-action: pan-y;
+  overscroll-behavior-x: none;
 }
 
 .bezglas-top {
@@ -1417,8 +1419,9 @@ a {
 }
 
 .messenger {
+  --sidebar-width: 326px;
   display: grid;
-  grid-template-columns: 326px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   width: min(1180px, calc(100% - 32px));
   height: calc(100vh - 130px);
   min-height: 560px;
@@ -1428,6 +1431,9 @@ a {
   border-radius: 14px;
   background: var(--bg);
   box-shadow: 0 10px 34px rgba(26, 39, 52, 0.12);
+  touch-action: pan-y;
+  overscroll-behavior-x: none;
+  transition: grid-template-columns 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .messenger-sidebar {
@@ -1436,6 +1442,30 @@ a {
   min-width: 0;
   border-right: 1px solid var(--border);
   background: var(--pill);
+  overflow: hidden;
+  touch-action: pan-y;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    border-color 260ms ease,
+    visibility 0s linear;
+}
+
+.messenger.sidebar-hidden {
+  grid-template-columns: 0 minmax(0, 1fr);
+}
+
+.messenger.sidebar-hidden .messenger-sidebar {
+  transform: translateX(-100%);
+  border-right-color: transparent;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    border-color 260ms ease,
+    visibility 0s linear 260ms;
 }
 
 .profile-card {
@@ -1581,6 +1611,20 @@ a {
   color: #0078d4;
   font-size: 11px;
   padding: 3px 0;
+}
+
+.room-qr {
+  align-self: center;
+  width: min(100%, 210px);
+  margin: 10px auto;
+  border: 1px solid #000;
+  background: #fff;
+}
+
+.room-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .add-contact-form .primary-action {
@@ -1823,6 +1867,11 @@ a {
   display: flex;
   align-items: center;
   gap: 11px;
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-person > div {
   min-width: 0;
 }
 
@@ -1992,7 +2041,7 @@ a {
   .results-column-wide { margin-left: 0; padding: 8px 16px 32px; }
   .bezglas-chooser { grid-template-columns: 1fr; }
   .messenger {
-    grid-template-columns: 250px minmax(0, 1fr);
+    --sidebar-width: 250px;
     width: calc(100% - 20px);
     margin: 10px auto;
   }
@@ -2045,7 +2094,7 @@ a {
     display: none;
   }
   .messenger {
-    grid-template-columns: 158px minmax(0, 1fr);
+    --sidebar-width: 158px;
     width: 100%;
     height: calc(100vh - 92px);
     min-height: 520px;
@@ -2102,6 +2151,7 @@ a {
   }
   .chat-header {
     min-height: 66px;
+    gap: 8px;
     padding: 9px 10px;
   }
   .chat-avatar {

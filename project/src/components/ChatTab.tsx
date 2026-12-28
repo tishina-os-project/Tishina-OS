@@ -6,6 +6,7 @@ import {
   useState,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
+  type TouchEvent as ReactTouchEvent,
 } from 'react';
 import {
   LockKeyhole,
@@ -16,6 +17,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import HeaderTools, { SilenceButton } from '@/components/HeaderTools';
 import Wordmark from '@/components/Wordmark';
 import { LANGUAGES } from '@/i18n';
@@ -68,18 +70,36 @@ function loadSavedContacts(): { contacts: Contact[]; error: boolean } {
   }
 }
 
-export default function ChatTab({ onNavigate, onSilence }: {
+function RoomQrCode({ handle, label }: { handle: string; label: string }) {
+  const hostname = window.location.hostname;
+  const local = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
+  const url = local
+    ? new URL('https://tishina-os-project.github.io/bezglas-chat/')
+    : new URL(import.meta.env.BASE_URL, window.location.origin);
+  url.hash = new URLSearchParams({ room: handle }).toString();
+  return (
+    <div className="room-qr">
+      <QRCodeSVG value={url.href} size={208} level="M" marginSize={4} title={`${label} QR`} />
+    </div>
+  );
+}
+
+export default function ChatTab({ onNavigate, onSilence, roomInvite, onInviteConsumed }: {
   onNavigate: () => void;
   onSilence: (closing: Promise<void>) => void;
+  roomInvite: { code: string } | null;
+  onInviteConsumed: () => void;
 }) {
   const [savedRooms] = useState(loadSavedContacts);
   const [contacts, setContacts] = useState<Contact[]>(savedRooms.contacts);
   const [roomsStorageError, setRoomsStorageError] = useState(savedRooms.error);
   const [selectedHandle, setSelectedHandle] = useState('');
   const [displayName, setDisplayName] = useState('');
-  const [addOpen, setAddOpen] = useState(false);
+  const [roomsPanelOpen, setRoomsPanelOpen] = useState(true);
+  const [addOpen, setAddOpen] = useState(roomInvite !== null);
   const [nickname, setNickname] = useState('');
-  const [roomCode, setRoomCode] = useState('');
+  const [roomCode, setRoomCode] = useState(roomInvite?.code ?? '');
+  const [generatedRoomCode, setGeneratedRoomCode] = useState('');
   const [addError, setAddError] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -93,12 +113,14 @@ export default function ChatTab({ onNavigate, onSilence }: {
   const lastSavedContacts = useRef(JSON.stringify(savedRooms.contacts));
   const previousLineIds = useRef<Record<string, string>>({});
   const bottomRef = useRef<HTMLDivElement>(null);
+  const sidebarRef = useRef<HTMLElement>(null);
   const roomContextMenuRef = useRef<HTMLDivElement>(null);
   const roomContextMenuActionRef = useRef<HTMLButtonElement>(null);
   const longPressRef = useRef<PendingLongPress | null>(null);
   const longPressTriggeredRef = useRef(false);
   const suppressNextClickRef = useRef(false);
   const deletingHandleRef = useRef('');
+  const roomSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const { language, t } = useLanguage();
   const dateLocale = LANGUAGES.find((item) => item.code === language)?.locale;
 
@@ -106,6 +128,40 @@ export default function ChatTab({ onNavigate, onSilence }: {
   const { rooms, send, wipe, wipeAll, closeAll } = useSealedRooms(handles);
   const selectedContact = contacts.find((contact) => contact.handle === selectedHandle);
   const selectedRoom = selectedHandle ? rooms[selectedHandle] : undefined;
+
+  useEffect(() => {
+    if (sidebarRef.current) sidebarRef.current.inert = !roomsPanelOpen;
+  }, [roomsPanelOpen]);
+
+  useEffect(() => {
+    if (!roomInvite) return;
+    setRoomCode(roomInvite.code);
+    setGeneratedRoomCode('');
+    setAddError(null);
+    setAddOpen(true);
+    setRoomsPanelOpen(true);
+    onInviteConsumed();
+  }, [roomInvite, onInviteConsumed]);
+
+  const startRoomSwipe = (event: ReactTouchEvent<HTMLElement>) => {
+    if (event.touches.length !== 1) {
+      roomSwipeRef.current = null;
+      return;
+    }
+    const touch = event.touches[0];
+    roomSwipeRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const finishRoomSwipe = (event: ReactTouchEvent<HTMLElement>) => {
+    const start = roomSwipeRef.current;
+    roomSwipeRef.current = null;
+    if (!start || event.changedTouches.length !== 1) return;
+    const touch = event.changedTouches[0];
+    const deltaX = touch.clientX - start.x;
+    const deltaY = touch.clientY - start.y;
+    if (Math.abs(deltaX) < 45 || Math.abs(deltaX) <= Math.abs(deltaY) * 1.35) return;
+    setRoomsPanelOpen(deltaX > 0);
+  };
 
   const cancelRoomLongPress = () => {
     if (longPressRef.current) clearTimeout(longPressRef.current.timer);
@@ -273,6 +329,7 @@ export default function ChatTab({ onNavigate, onSilence }: {
       setSelectedHandle(handle);
       setNickname('');
       setRoomCode('');
+      setGeneratedRoomCode('');
       setAddOpen(false);
     } catch (cause) {
       console.error('Could not validate the room code.', cause);
@@ -284,7 +341,9 @@ export default function ChatTab({ onNavigate, onSilence }: {
     setGenerating(true);
     setAddError(null);
     try {
-      setRoomCode(await createHandle());
+      const handle = await createHandle();
+      setRoomCode(handle);
+      setGeneratedRoomCode(handle);
     } catch (cause) {
       console.error('Could not create a room code.', cause);
       setAddError(t('cannotGenerateRoomCode'));
@@ -380,7 +439,24 @@ export default function ChatTab({ onNavigate, onSilence }: {
           : t('statusWaiting');
 
   return (
-    <div className="bezglas">
+    <div
+      className="bezglas"
+      onTouchStart={startRoomSwipe}
+      onTouchMove={(event) => {
+        const start = roomSwipeRef.current;
+        if (!start) return;
+        if (event.touches.length !== 1) {
+          roomSwipeRef.current = null;
+          return;
+        }
+        const touch = event.touches[0];
+        const deltaX = touch.clientX - start.x;
+        const deltaY = touch.clientY - start.y;
+        if (Math.abs(deltaY) > Math.abs(deltaX) * 1.35) roomSwipeRef.current = null;
+      }}
+      onTouchEnd={finishRoomSwipe}
+      onTouchCancel={() => { roomSwipeRef.current = null; }}
+    >
       <header className="bezglas-top">
         <div className="bezglas-header-start">
           <SilenceButton onSilence={() => {
@@ -396,8 +472,8 @@ export default function ChatTab({ onNavigate, onSilence }: {
         <HeaderTools actionLabel={t('backToSearch')} onAction={exitChat} />
       </header>
 
-      <main className="messenger">
-        <aside className="messenger-sidebar">
+      <main className={`messenger ${roomsPanelOpen ? '' : 'sidebar-hidden'}`}>
+        <aside ref={sidebarRef} className="messenger-sidebar" aria-hidden={!roomsPanelOpen}>
           <div className="profile-card">
             <div className="profile-avatar"><UserRound size={20} aria-hidden="true" /></div>
             <div className="profile-copy">
@@ -440,7 +516,10 @@ export default function ChatTab({ onNavigate, onSilence }: {
               <input
                 id="room-code"
                 value={roomCode}
-                onChange={(event) => setRoomCode(event.target.value)}
+                onChange={(event) => {
+                  setRoomCode(event.target.value);
+                  setGeneratedRoomCode('');
+                }}
                 placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
                 autoComplete="off"
                 spellCheck={false}
@@ -448,6 +527,7 @@ export default function ChatTab({ onNavigate, onSilence }: {
               <button className="generate-code" type="button" onClick={generateRoomCode} disabled={generating}>
                 {generating ? t('generating') : t('generateRoomCode')}
               </button>
+              {generatedRoomCode && <RoomQrCode handle={generatedRoomCode} label={t('roomCode')} />}
               <button className="primary-action" type="submit">{t('addContact')}</button>
               {addError && <p className="field-error" role="alert">{addError}</p>}
             </form>
@@ -588,6 +668,9 @@ export default function ChatTab({ onNavigate, onSilence }: {
                   <p className="wipe-confirmation" role="status">
                     {t('wipeNotice')}
                   </p>
+                )}
+                {selectedRoom?.status !== 'sealed' && (
+                  <RoomQrCode handle={selectedContact.handle} label={t('roomCode')} />
                 )}
                 {!selectedRoom?.lines.length && (
                   <p className="empty-transcript">

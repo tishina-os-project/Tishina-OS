@@ -1,5 +1,5 @@
 ﻿/*! Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components */
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ThemeProvider } from '@/ThemeProvider';
 import { LANGUAGES } from '@/i18n';
 import { LanguageProvider } from '@/LanguageProvider';
@@ -9,6 +9,19 @@ import { useRouter } from '@/router';
 import ChatTab, { SAVED_ROOMS_KEY } from '@/components/ChatTab';
 import HomeView from '@/components/HomeView';
 import ResultsView from '@/components/ResultsView';
+
+function takeRoomInvite(): { code: string } | null {
+  const url = new URL(window.location.href);
+  const params = new URLSearchParams(url.hash.slice(1));
+  if (!params.has('room')) return null;
+  const code = params.get('room') ?? '';
+  params.delete('room');
+  url.hash = params.toString();
+  window.history.replaceState(window.history.state, '', url.href);
+  return { code };
+}
+
+let initialRoomInvite = takeRoomInvite();
 
 function reachedTermsEnd(element: HTMLElement): boolean {
   return element.scrollTop + element.clientHeight >= element.scrollHeight - 16;
@@ -127,14 +140,16 @@ function LanguageGate({ onAccept }: { onAccept: () => void }) {
   );
 }
 
-function AppRoutes({ route, navigate, onSilence }: ReturnType<typeof useRouter> & {
+function AppRoutes({ route, navigate, onSilence, roomInvite, onInviteConsumed }: ReturnType<typeof useRouter> & {
   onSilence: (closing?: Promise<void>) => void;
+  roomInvite: { code: string } | null;
+  onInviteConsumed: () => void;
 }) {
   const openChat = () => navigate({ name: 'chat' });
   const openHome = () => navigate({ name: 'home' });
 
   if (route.name === 'chat') {
-    return <ChatTab onNavigate={openHome} onSilence={onSilence} />;
+    return <ChatTab onNavigate={openHome} onSilence={onSilence} roomInvite={roomInvite} onInviteConsumed={onInviteConsumed} />;
   }
 
   if (route.name === 'search' && route.q.trim()) {
@@ -158,11 +173,30 @@ function AppContent() {
   const [accepted, setAccepted] = useState(false);
   const [resetCount, setResetCount] = useState(0);
   const [resetError, setResetError] = useState(false);
+  const [roomInvite, setRoomInvite] = useState(initialRoomInvite);
   const router = useRouter();
+  const navigate = router.navigate;
   const { t } = useLanguage();
+
+  useEffect(() => {
+    initialRoomInvite = null;
+  }, []);
+
+  useEffect(() => {
+    const handleInvite = () => {
+      const invite = takeRoomInvite();
+      if (!invite) return;
+      setRoomInvite(invite);
+      if (accepted) navigate({ name: 'chat' });
+    };
+    window.addEventListener('hashchange', handleInvite);
+    return () => window.removeEventListener('hashchange', handleInvite);
+  }, [accepted, navigate]);
 
   const silence = (closing?: Promise<void>) => {
     setResetError(false);
+    initialRoomInvite = null;
+    setRoomInvite(null);
     for (const storageName of ['localStorage', 'sessionStorage'] as const) {
       try {
         window[storageName].removeItem(SAVED_ROOMS_KEY);
@@ -189,12 +223,12 @@ function AppContent() {
       {accepted ? (
         <div className="app-content">
           {resetError && <p className="silence-error" role="alert">{t('silenceError')}</p>}
-          <AppRoutes key={resetCount} {...router} onSilence={silence} />
+          <AppRoutes key={resetCount} {...router} onSilence={silence} roomInvite={roomInvite} onInviteConsumed={() => setRoomInvite(null)} />
           <TermsDialog />
         </div>
       ) : (
         <LanguageGate onAccept={() => {
-          router.navigate({ name: 'home' }, 'replace');
+          router.navigate({ name: roomInvite ? 'chat' : 'home' }, 'replace');
           setAccepted(true);
         }} />
       )}
