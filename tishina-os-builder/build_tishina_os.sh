@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components
 set -Eeuo pipefail
 umask 022
@@ -91,11 +91,39 @@ log "Installing base tools and desktop components"
 apt-get update
 apt-get install -y --no-install-recommends \
   ca-certificates curl gnupg jq openssl python3 xz-utils \
-  extrepo ufw systemd-resolved \
+  extrepo ufw nftables systemd-resolved \
   tor torsocks \
   nginx docker.io \
   plymouth plymouth-themes \
-  dconf-cli gnome-themes-extra adwaita-icon-theme
+  dconf-cli gnome-themes-extra adwaita-icon-theme \
+  vlc audacious nomacs \
+  libreoffice-writer libreoffice-calc libreoffice-impress \
+  xfce4-terminal geany git
+
+install -d -m 0755 /usr/share/applications
+cat > /usr/share/applications/tishina-python3.desktop <<'PYTHON_DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Python 3
+Comment=Open the Python interpreter
+Exec=xfce4-terminal --title=Python3 --command=python3
+TryExec=python3
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;
+PYTHON_DESKTOP
+
+cat > /usr/share/applications/tishina-git-terminal.desktop <<'GIT_DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Git Terminal
+Comment=Open a terminal for Git
+Exec=xfce4-terminal --title=Git
+TryExec=git
+Icon=utilities-terminal
+Terminal=false
+Categories=Development;
+GIT_DESKTOP
 
 log "Validating the Tishina release verification key"
 gpg --batch --import-options show-only --dry-run --import "${RELEASE_PUBLIC_KEY}" >/dev/null 2>&1 ||
@@ -308,13 +336,65 @@ if [[ -f /etc/default/ufw ]]; then
   sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
 fi
 ufw default deny incoming
-ufw default allow outgoing
-ufw default allow routed
-ufw allow out to 94.140.14.14 port 853 proto tcp comment 'AdGuard DNS over TLS'
-ufw allow out to 94.140.15.15 port 853 proto tcp comment 'AdGuard DNS over TLS'
-ufw deny out 53 comment 'Block unencrypted DNS'
-ufw deny out 853 comment 'Block unapproved DNS over TLS'
+ufw default deny outgoing
+ufw default deny routed
+python3 - <<'UFW_TOR_RULES'
+from pathlib import Path
+
+for path, chain in (
+    (Path("/etc/ufw/before.rules"), "ufw-before-output"),
+    (Path("/etc/ufw/before6.rules"), "ufw6-before-output"),
+):
+    rule = f"-A {chain} -m owner --uid-owner debian-tor -j ACCEPT"
+    anchor = f"-A {chain} -o lo -j ACCEPT"
+    text = path.read_text(encoding="utf-8")
+    if rule not in text:
+        if text.count(anchor) != 1:
+            raise SystemExit(f"Unexpected UFW output rules in {path}")
+        path.write_text(text.replace(anchor, f"{anchor}\n{rule}", 1), encoding="utf-8")
+UFW_TOR_RULES
 set_ufw_enabled yes
+
+install -d -m 0755 /etc/tishina
+cat > /etc/tishina/tor-lockdown.nft <<'TOR_FIREWALL'
+table inet tishina_tor_lockdown {
+  chain output {
+    type filter hook output priority -200; policy drop;
+    oifname "lo" accept
+    meta skuid "debian-tor" accept
+  }
+  chain forward {
+    type filter hook forward priority -200; policy drop;
+  }
+}
+TOR_FIREWALL
+
+cat > /etc/systemd/system/tishina-tor-lockdown.service <<'TOR_FIREWALL_UNIT'
+[Unit]
+Description=Tishina Tor-only outbound firewall
+DefaultDependencies=no
+Requires=local-fs.target
+After=local-fs.target
+Before=network-pre.target NetworkManager.service systemd-networkd.service systemd-resolved.service docker.service ufw.service portmaster.service tor@default.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/tishina/tor-lockdown.nft
+
+[Install]
+WantedBy=multi-user.target
+TOR_FIREWALL_UNIT
+
+for service in NetworkManager.service systemd-networkd.service systemd-resolved.service docker.service ufw.service portmaster.service tor@default.service; do
+  install -d -m 0755 "/etc/systemd/system/${service}.d"
+  cat > "/etc/systemd/system/${service}.d/90-tishina-tor-lockdown.conf" <<'TOR_FIREWALL_DEPENDENCY'
+[Unit]
+Requires=tishina-tor-lockdown.service
+After=tishina-tor-lockdown.service
+TOR_FIREWALL_DEPENDENCY
+done
 
 install -d -m 0755 /etc/systemd/system/portmaster.service.d
 cat > /etc/systemd/system/portmaster.service.d/90-tishina-ufw.conf <<'PORTMASTER_UFW_ORDER'
@@ -329,9 +409,74 @@ install -d -m 0755 "${SEARCH_ROOT}/searxng"
 install -d -m 0755 /usr/share/tishina
 install -m 0644 "${RELEASE_PUBLIC_KEY}" /usr/share/tishina/release-public-key.asc
 cp -a "${APP_DIR}/dist/." "${WEB_ROOT}/"
-cp -a "${APP_DIR}/docker-compose.yml" "${SEARCH_ROOT}/docker-compose.yml"
 install -m 0644 "${APP_DIR}/searxng/settings.yml" "${SEARCH_ROOT}/searxng/settings.yml"
 cp -a "${APP_DIR}/nginx" "${SEARCH_ROOT}/nginx"
+python3 - "${SEARCH_ROOT}/searxng/settings.yml" "${SEARCH_ROOT}/nginx/searxng.conf" <<'SEARCH_CONFIG'
+import pathlib
+import sys
+
+settings_path = pathlib.Path(sys.argv[1])
+settings = settings_path.read_text(encoding="utf-8")
+replacements = {
+    '  bind_address: "0.0.0.0"': '  bind_address: "127.0.0.1"',
+    '  port: 8080': '  port: 8081',
+    'outgoing:\n': 'outgoing:\n  proxies:\n    all://:\n      - socks5h://127.0.0.1:9050\n  using_tor_proxy: true\n',
+}
+if "  proxies:" in settings or "  using_tor_proxy:" in settings:
+    raise SystemExit("SearXNG proxy settings already exist; review the template.")
+for old, new in replacements.items():
+    if settings.count(old) != 1:
+        raise SystemExit(f"Unexpected SearXNG settings: {old!r}")
+    settings = settings.replace(old, new, 1)
+settings_path.write_text(settings, encoding="utf-8")
+
+gateway_path = pathlib.Path(sys.argv[2])
+gateway = gateway_path.read_text(encoding="utf-8")
+for old, new in {
+    "    listen 8080;": "    listen 127.0.0.1:8080;",
+    "proxy_pass http://searxng:8080;": "proxy_pass http://127.0.0.1:8081;",
+}.items():
+    if gateway.count(old) != 1:
+        raise SystemExit(f"Unexpected search gateway configuration: {old!r}")
+    gateway = gateway.replace(old, new, 1)
+gateway_path.write_text(gateway, encoding="utf-8")
+SEARCH_CONFIG
+
+cat > "${SEARCH_ROOT}/docker-compose.yml" <<'TOR_SEARCH_COMPOSE'
+services:
+  searxng:
+    image: docker.io/searxng/searxng:2025.12.1-ab8224c93@sha256:faa7118f9167c2c1e09a3fbb9bd87eee0905d76456d297e62e815646afc97037
+    container_name: tishina-searxng
+    restart: "no"
+    network_mode: host
+    volumes:
+      - ./searxng/settings.runtime.yml:/etc/searxng/settings.yml:ro
+    environment:
+      BIND_ADDRESS: "127.0.0.1:8081"
+      SEARXNG_BASE_URL: "http://localhost:8080/"
+      SEARXNG_LIMITER: "false"
+      SEARXNG_PUBLIC_INSTANCE: "false"
+      SEARXNG_IMAGE_PROXY: "false"
+      SEARXNG_METHOD: "GET"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+      - DAC_OVERRIDE
+
+  gateway:
+    image: nginx:1.27-alpine
+    container_name: tishina-searxng-gateway
+    restart: "no"
+    network_mode: host
+    depends_on:
+      - searxng
+    volumes:
+      - ./nginx/searxng.conf:/etc/nginx/conf.d/default.conf:ro
+TOR_SEARCH_COMPOSE
+
 chown -R root:root /opt/tishina
 chmod -R go-w /opt/tishina
 install -m 0755 "${SCRIPT_DIR}/prepare_search_key.sh" /usr/local/sbin/tishina-search-prepare
@@ -371,8 +516,9 @@ chmod 0755 /usr/local/sbin/tishina-search-compose
 cat > /etc/systemd/system/tishina-search.service <<'SEARCH_UNIT'
 [Unit]
 Description=Tishina local SearXNG search services
-Requires=docker.service
-After=docker.service network-online.target
+Requires=docker.service tishina-tor-lockdown.service tor@default.service
+After=docker.service tishina-tor-lockdown.service tor@default.service network-online.target
+BindsTo=tor@default.service tishina-tor-lockdown.service
 Wants=network-online.target
 
 [Service]
@@ -380,7 +526,7 @@ Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/tishina/search
 ExecStartPre=/usr/local/sbin/tishina-search-prepare
-ExecStart=/usr/local/sbin/tishina-search-compose up -d
+ExecStart=/usr/local/sbin/tishina-search-compose up -d --force-recreate
 ExecStop=/usr/local/sbin/tishina-search-compose down
 TimeoutStartSec=0
 
@@ -465,6 +611,10 @@ die() {
 }
 
 [[ ${EUID} -eq 0 ]] || die "Run with sudo: sudo tishina-mesh-enroll"
+if systemctl is-active --quiet tishina-tor-lockdown.service ||
+  nft list table inet tishina_tor_lockdown >/dev/null 2>&1; then
+  die "Yggdrasil enrollment is disabled while Tor-only firewall rules are active."
+fi
 if ! command -v systemd-detect-virt >/dev/null ||
   systemd-detect-virt --quiet --chroot; then
   die "Run this enrollment command after booting the installed system, not inside a build chroot."
@@ -711,6 +861,8 @@ fi
 log "Enabling services for the installed system"
 systemctl --root=/ enable systemd-resolved.service
 systemctl --root=/ enable ufw.service
+systemctl --root=/ mask nftables.service
+systemctl --root=/ enable tishina-tor-lockdown.service
 systemctl --root=/ enable docker.service
 systemctl --root=/ enable nginx.service
 systemctl --root=/ enable tishina-search.service
@@ -724,11 +876,9 @@ cat <<'FINISHED'
 Tishina OS base configuration is staged.
 
 After installation:
-  1. Run: sudo tishina-mesh-enroll
-     The ISO contains no shared mesh password or Yggdrasil private identity.
-  2. Open LibreWolf; its homepage is http://127.0.0.1:4173/.
-  3. Check services with: systemctl status tishina-search tor@default systemd-resolved ufw portmaster
+  1. Open LibreWolf; its homepage is http://127.0.0.1:4173/.
+  2. Check services with: systemctl status tishina-tor-lockdown tishina-search tor@default ufw portmaster
 
-Tor daemon apps must opt in, for example: torsocks curl https://check.torproject.org/
-Mesh enrollment requires the same secret and verified peer public keys on authorized nodes.
+Direct networking and Yggdrasil enrollment are blocked by the Tor-only firewall.
+This configuration is unverified and does not guarantee anonymity or prevent every leak.
 FINISHED

@@ -18,28 +18,24 @@ Cubic performs the filesystem and boot-image assembly.
   changes package and system configuration in that chroot and enables services
   for the resulting image. Do not bypass this guard on a daily-use computer.
 - The image does **not** contain a shared Yggdrasil password or node private
-  key. Each installed device creates its own identity on first boot. Run
-  `sudo tishina-mesh-enroll` on each device and provide the same private
-  `GroupPassword` and verified peer keys through a trusted channel. Keep the
-  password in a password manager; a person who obtains it can join the private
-  overlay. Pinned peer keys restrict peering, but they are not a replacement
-  for host firewall rules.
-- AdGuard DNS-over-TLS provides DNS-based ad/tracker filtering for system
-  resolver traffic. UFW blocks host-originated plaintext DNS and restricts
-  DNS-over-TLS to AdGuard's configured endpoints. This is not a universal
-  network filter: applications that use their own DNS-over-HTTPS or hard-coded
-  IPs may bypass it. UFW denies unsolicited inbound traffic and allows
-  outbound and routed traffic so Docker's SearXNG containers can reach their
-  upstream search engines. Validate container DNS and the firewall policy for
-  your deployment.
+  key. Yggdrasil enrollment is blocked while the Tor-only firewall is active;
+  the initial configuration has no peers or listeners.
+- The Tor-only nftables service is intended to deny IPv4 and IPv6 output
+  except loopback and the `debian-tor` user, and to deny forwarded traffic.
+  SearXNG uses host networking and the local Tor SOCKS proxy. UFW also denies
+  outgoing and routed traffic except loopback and the Tor user. The stock
+  `nftables.service` is masked to avoid its default ruleset flush.
+- This configuration has not been validated against leaks, service restarts,
+  boot races or conflicting firewall tools. It cannot guarantee anonymity:
+  the first Tor relay and network provider can see the device's IP address.
+  Root or processes able to assume the Tor user's UID can bypass UID-based
+  restrictions. Verify it in an isolated environment before relying on it.
 - Safing Portmaster is installed from Safing's current Debian installer and
   enabled as a system service. Its global filter lists (`TRAC`, `MAL`, `BAD`,
   and `UNBREAK`) are enabled in its initial configuration to block known
   trackers, malware, and unwanted domains. Portmaster's global inbound-block
-  option remains off because it would also block the project's explicitly
-  opted-in Yggdrasil listener. UFW denies unsolicited inbound traffic and only
-  opens that peer port after enrollment. The Portmaster service is ordered
-  after UFW at boot so it can install its rules after UFW initializes. UFW
+  option remains off. The Portmaster service is ordered after UFW at boot so
+  it can install its rules after UFW initializes. UFW
   remains enabled; Portmaster is an additional application/network filter, not
   a replacement for UFW. These controls cannot guarantee zero telemetry or
   prevent every leak: applications can use hard-coded IPs, unsupported
@@ -48,10 +44,10 @@ Cubic performs the filesystem and boot-image assembly.
   that channel is separate from Tishina's release signatures. Its installer is
   fetched from Safing's latest HTTPS URL without a version/hash pin. Verify the
   active policy on the installed system.
-- The Tor daemon is not a system-wide VPN. Use `torsocks command ...` only for
-  applications that should use the daemon. LibreWolf remains direct for fast
-  normal browsing; Tor Browser uses its own Tor connection. Portmaster does
-  not force direct applications through Tor.
+- The firewall blocks direct network access; it does not transparently route
+  applications through Tor. Applications must use the system Tor SOCKS proxy.
+  LibreWolf, bundled Tor Browser, updates and other direct-network programs
+  may not work without additional configuration.
 - The SHA3-512 file detects changes to an ISO but does not prove who built it.
   The offline Ed25519 release key signs ISO files and manifests; users must
   verify the detached signatures against the embedded public key before using
@@ -129,8 +125,8 @@ directories. If you stage them elsewhere, set `TISHINA_APP_DIR` to the staged
    ```
 
    The script installs packages, verifies the Tor Browser archive against its
-   pinned signing key, configures DNS-over-TLS and UFW, stages the local search
-   app and SearXNG Compose project, and enables services for the installed
+   pinned signing key, configures UFW and Tor-only nftables rules, stages the
+   local search app and SearXNG Compose project, and enables services for the installed
    system. It intentionally does not start Docker, UFW, Tor, Portmaster, or
    Yggdrasil in Cubic's shared build environment.
 
@@ -138,12 +134,9 @@ directories. If you stage them elsewhere, set `TISHINA_APP_DIR` to the staged
    kernel and bootloader settings unless you have tested an alternative.
    Generate the ISO and use Cubic's emulator before distributing it.
 
-On the installed system, run `sudo tishina-mesh-enroll` to configure the
-private Yggdrasil overlay. The command prompts for the shared group password,
-pinned outbound peer URIs, and—optionally—authorized inbound peer public keys.
-The same group password must be entered on each authorized device. Inbound
-peering opens TCP port 12345 only after the user opts in and supplies at least
-one allowed public key.
+Yggdrasil enrollment is unavailable with the Tor-only firewall active. Docker
+images must already be available locally; Docker cannot pull them directly
+while the firewall is active.
 
 ## 3. Create the offline signing key
 
@@ -250,6 +243,8 @@ PY
 
 ## Installed services and entry points
 
+- The application menu includes VLC, Audacious, Nomacs, LibreOffice Writer,
+  Calc and Impress, XFCE Terminal, Geany, Python 3 and Git Terminal.
 - LibreWolf homepage: `http://127.0.0.1:4173/`
 - Local SearXNG API: `http://127.0.0.1:8080/`
 - Docker stack: `systemctl status tishina-search`
@@ -260,5 +255,5 @@ PY
 - Tor Browser: **Tor Browser** in the application menu. Its verified release
   bundle is seeded under `/opt/tishina` and copied to each user's data
   directory on first launch so that user-level updates can work.
-- Private mesh: `sudo tishina-mesh-enroll`; Yggdrasil is not enabled until
-  enrollment succeeds.
+- Tor-only firewall: `systemctl status tishina-tor-lockdown`
+- Private mesh: disabled while the Tor-only firewall is active.

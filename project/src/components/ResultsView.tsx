@@ -6,6 +6,7 @@ export default function ResultsView({
   query,
   onNavigate,
   onOpenChat,
+  onSilence,
 }: {
   query: string;
   category: Category;
@@ -13,6 +14,7 @@ export default function ResultsView({
   lucky: boolean;
   onNavigate: (to: Route, mode?: 'push' | 'replace') => void;
   onOpenChat: () => void;
+  onSilence: () => void;
 }) {
-  return <HomeView initialTerm={query} onNavigate={onNavigate} onOpenChat={onOpenChat} />;
+  return <HomeView initialTerm={query} onNavigate={onNavigate} onOpenChat={onOpenChat} onSilence={onSilence} />;
 }

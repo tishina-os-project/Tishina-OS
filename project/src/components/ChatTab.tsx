@@ -40,7 +40,7 @@ interface PendingLongPress {
   y: number;
 }
 
-const SAVED_ROOMS_KEY = 'bezglas-saved-rooms';
+export const SAVED_ROOMS_KEY = 'bezglas-saved-rooms';
 const SAVED_HANDLE_PATTERN = /^[0-9A-HJKMNP-TV-Z]{4}(?:-[0-9A-HJKMNP-TV-Z]{4}){4}$/;
 
 function isSavedContact(value: unknown): value is Contact {
@@ -68,7 +68,10 @@ function loadSavedContacts(): { contacts: Contact[]; error: boolean } {
   }
 }
 
-export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
+export default function ChatTab({ onNavigate, onSilence }: {
+  onNavigate: () => void;
+  onSilence: (closing: Promise<void>) => void;
+}) {
   const [savedRooms] = useState(loadSavedContacts);
   const [contacts, setContacts] = useState<Contact[]>(savedRooms.contacts);
   const [roomsStorageError, setRoomsStorageError] = useState(savedRooms.error);
@@ -86,6 +89,7 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
   const [roomContextMenu, setRoomContextMenu] = useState<RoomContextMenu | null>(null);
   const [deletingHandle, setDeletingHandle] = useState('');
   const exitWipeStarted = useRef(false);
+  const silencedRef = useRef(false);
   const lastSavedContacts = useRef(JSON.stringify(savedRooms.contacts));
   const previousLineIds = useRef<Record<string, string>>({});
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -99,7 +103,7 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
   const dateLocale = LANGUAGES.find((item) => item.code === language)?.locale;
 
   const handles = useMemo(() => contacts.map((contact) => contact.handle), [contacts]);
-  const { rooms, send, wipe, wipeAll } = useSealedRooms(handles);
+  const { rooms, send, wipe, wipeAll, closeAll } = useSealedRooms(handles);
   const selectedContact = contacts.find((contact) => contact.handle === selectedHandle);
   const selectedRoom = selectedHandle ? rooms[selectedHandle] : undefined;
 
@@ -173,7 +177,10 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
     };
   }, [roomContextMenu]);
 
-  useEffect(() => () => cancelRoomLongPress(), []);
+  useEffect(() => () => {
+    silencedRef.current = true;
+    cancelRoomLongPress();
+  }, []);
 
   useEffect(() => {
     const handleExit = () => {
@@ -322,6 +329,7 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
         console.error('Could not send the chat wipe before deleting the room.', cause);
       }
 
+      if (silencedRef.current) return;
       const nextContacts = contacts.filter((contact) => contact.handle !== handle);
       try {
         const serialized = JSON.stringify(nextContacts);
@@ -378,7 +386,11 @@ export default function ChatTab({ onNavigate }: { onNavigate: () => void }) {
           <Wordmark size="small" onClick={exitChat} />
           <span>Bezglas Chat</span>
         </div>
-        <HeaderTools actionLabel={t('backToSearch')} onAction={exitChat} />
+        <HeaderTools actionLabel={t('backToSearch')} onAction={exitChat} onSilence={() => {
+          silencedRef.current = true;
+          exitWipeStarted.current = true;
+          onSilence(closeAll());
+        }} />
       </header>
 
       <main className="messenger">

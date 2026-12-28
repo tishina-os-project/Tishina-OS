@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components
 set -Eeuo pipefail
 
@@ -6,11 +6,6 @@ readonly SETTINGS_DIR="/opt/tishina/search/searxng"
 readonly TEMPLATE="${SETTINGS_DIR}/settings.yml"
 readonly RUNTIME="${SETTINGS_DIR}/settings.runtime.yml"
 readonly PLACEHOLDER='__TISHINA_RUNTIME_SECRET__'
-
-if [[ -s "${RUNTIME}" ]] &&
-  grep -Eq '^  secret_key: "[0-9a-f]{64}"$' "${RUNTIME}"; then
-  exit 0
-fi
 
 [[ -s "${TEMPLATE}" ]] || {
   printf 'SearXNG settings template is missing: %s\n' "${TEMPLATE}" >&2
@@ -21,7 +16,12 @@ grep -Fq "${PLACEHOLDER}" "${TEMPLATE}" || {
   exit 1
 }
 
-secret="$(openssl rand -hex 32)"
+if [[ -s "${RUNTIME}" ]] &&
+  grep -Eq '^  secret_key: "[0-9a-f]{64}"$' "${RUNTIME}"; then
+  secret="$(sed -n 's/^  secret_key: "\([0-9a-f]\{64\}\)"$/\1/p' "${RUNTIME}")"
+else
+  secret="$(openssl rand -hex 32)"
+fi
 temporary="$(mktemp "${SETTINGS_DIR}/settings.runtime.XXXXXX")"
 trap 'rm -f -- "${temporary}"' EXIT
 sed "s/${PLACEHOLDER}/${secret}/g" "${TEMPLATE}" > "${temporary}"

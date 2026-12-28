@@ -6,7 +6,7 @@ import { LanguageProvider } from '@/LanguageProvider';
 import { useLanguage } from '@/useLanguage';
 import { LEGAL_TEXT } from '@/legal';
 import { useRouter } from '@/router';
-import ChatTab from '@/components/ChatTab';
+import ChatTab, { SAVED_ROOMS_KEY } from '@/components/ChatTab';
 import HomeView from '@/components/HomeView';
 import ResultsView from '@/components/ResultsView';
 
@@ -127,12 +127,14 @@ function LanguageGate({ onAccept }: { onAccept: () => void }) {
   );
 }
 
-function AppRoutes({ route, navigate }: ReturnType<typeof useRouter>) {
+function AppRoutes({ route, navigate, onSilence }: ReturnType<typeof useRouter> & {
+  onSilence: (closing?: Promise<void>) => void;
+}) {
   const openChat = () => navigate({ name: 'chat' });
   const openHome = () => navigate({ name: 'home' });
 
   if (route.name === 'chat') {
-    return <ChatTab onNavigate={openHome} />;
+    return <ChatTab onNavigate={openHome} onSilence={onSilence} />;
   }
 
   if (route.name === 'search' && route.q.trim()) {
@@ -144,22 +146,50 @@ function AppRoutes({ route, navigate }: ReturnType<typeof useRouter>) {
         lucky={route.lucky}
         onNavigate={navigate}
         onOpenChat={openChat}
+        onSilence={onSilence}
       />
     );
   }
 
-  return <HomeView onNavigate={navigate} onOpenChat={openChat} />;
+  return <HomeView onNavigate={navigate} onOpenChat={openChat} onSilence={onSilence} />;
 }
 
 function AppContent() {
   const [accepted, setAccepted] = useState(false);
+  const [resetCount, setResetCount] = useState(0);
+  const [resetError, setResetError] = useState(false);
   const router = useRouter();
+  const { t } = useLanguage();
+
+  const silence = (closing?: Promise<void>) => {
+    setResetError(false);
+    for (const storageName of ['localStorage', 'sessionStorage'] as const) {
+      try {
+        window[storageName].removeItem(SAVED_ROOMS_KEY);
+      } catch (cause) {
+        console.error(`Could not clear application data from ${storageName}.`, cause);
+        setResetError(true);
+      }
+    }
+    try {
+      router.reset();
+    } catch (cause) {
+      console.error('Could not clear the current address.', cause);
+      setResetError(true);
+    }
+    setResetCount((count) => count + 1);
+    void closing?.catch((cause) => {
+      console.error('Could not close all chat rooms.', cause);
+      setResetError(true);
+    });
+  };
 
   return (
     <ThemeProvider>
       {accepted ? (
         <div className="app-content">
-          <AppRoutes {...router} />
+          {resetError && <p className="silence-error" role="alert">{t('silenceError')}</p>}
+          <AppRoutes key={resetCount} {...router} onSilence={silence} />
           <TermsDialog />
         </div>
       ) : (

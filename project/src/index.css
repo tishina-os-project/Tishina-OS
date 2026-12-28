@@ -386,6 +386,31 @@ a {
   text-decoration: underline;
 }
 
+.silence-button {
+  border: 0;
+  border-radius: 6px;
+  background: #b91c1c;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+
+.silence-button:hover,
+.silence-button:focus-visible {
+  background: #991b1b;
+}
+
+.silence-error {
+  margin: 12px;
+  padding: 10px;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #991b1b;
+  text-align: center;
+}
+
 /* Home */
 .home {
   min-height: 100vh;
@@ -540,6 +565,17 @@ a {
   font-size: 13px;
   text-align: center;
   max-width: 460px;
+}
+
+.home-results {
+  width: min(100%, 584px);
+  margin-top: 24px;
+  overflow-wrap: anywhere;
+}
+
+.home-results .result-site {
+  min-height: 0;
+  font-size: 12px;
 }
 
 .home-footer {
@@ -1976,9 +2012,15 @@ a {
     justify-content: center;
   }
   .bezglas-top {
-    height: 56px;
+    height: auto;
+    min-height: 56px;
     padding: 8px 10px;
+    gap: 6px;
   }
+  .header-tools { gap: 4px; }
+  .bezglas-top .header-tools { flex-wrap: wrap; justify-content: flex-end; }
+  .chat-link, .silence-button { padding: 8px 6px; }
+  .bezglas-brand { flex-shrink: 0; }
   .bezglas-brand span {
     display: none;
   }

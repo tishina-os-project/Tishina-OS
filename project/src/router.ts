@@ -50,6 +50,7 @@ export function useRouter() {
   const searchRoutes = useRef(new Map<string, Route>());
   const sessionId = useRef(`${Date.now()}-${Math.random()}`);
   const nextId = useRef(0);
+  const ignoreLegacySearches = useRef(false);
   const [route, setRoute] = useState<Route>(() => parseRoute());
 
   useEffect(() => {
@@ -63,7 +64,13 @@ export function useRouter() {
     const onPop = () => {
       const id: unknown = window.history.state?.tishinaSearchId;
       const stored = typeof id === 'string' ? searchRoutes.current.get(id) : undefined;
-      setRoute(stored ?? rememberLegacySearch(parseRoute()));
+      const current = parseRoute();
+      if (!stored && ignoreLegacySearches.current && current.name === 'search' && current.q) {
+        window.history.replaceState({}, '', routePath('/'));
+        setRoute({ name: 'home' });
+        return;
+      }
+      setRoute(stored ?? rememberLegacySearch(current));
     };
     if (new URL(window.location.href).pathname.replace(/\/+$/, '') === routePath('/search')) {
       const current = parseRoute();
@@ -93,5 +100,15 @@ export function useRouter() {
     setRoute(next);
   }, []);
 
-  return { route, navigate };
+  const reset = useCallback(() => {
+    searchRoutes.current.clear();
+    ignoreLegacySearches.current = true;
+    try {
+      window.history.replaceState({}, '', routePath('/'));
+    } finally {
+      setRoute({ name: 'home' });
+    }
+  }, []);
+
+  return { route, navigate, reset };
 }

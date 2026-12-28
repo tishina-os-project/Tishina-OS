@@ -389,6 +389,7 @@ export function useSealedRooms(handles: string[]) {
       session.key,
       JSON.stringify({ kind: 'MESSAGE', n, text: body } satisfies ChatMessage),
     );
+    if (sessionsRef.current[handle] !== session) throw new Error('The chat room was closed.');
     await session.send(payload, { target: session.peer });
     clearWipeNotice(handle);
     pushLine(handle, {
@@ -414,6 +415,7 @@ export function useSealedRooms(handles: string[]) {
         session.key,
         JSON.stringify({ kind: 'WIPE_ROOM', n, signature } satisfies WipeRoomControl),
       );
+      if (sessionsRef.current[handle] !== session) throw new Error('The chat room was closed.');
       await session.send(payload, { target: session.peer });
       showWipeNotice(handle);
     } catch (cause) {
@@ -427,5 +429,21 @@ export function useSealedRooms(handles: string[]) {
     await Promise.all(activeHandles.map((handle) => wipe(handle)));
   }, [wipe]);
 
-  return { rooms, send, wipe, wipeAll };
+  const closeAll = useCallback(async () => {
+    for (const lifecycle of Object.values(lifecycleRefs.current)) lifecycle.cancelled = true;
+    const activeRooms = Object.values(roomRefs.current);
+    sessionsRef.current = {};
+    roomRefs.current = {};
+    lifecycleRefs.current = {};
+    for (const timer of Object.values(wipeNoticeTimersRef.current)) clearTimeout(timer);
+    wipeNoticeTimersRef.current = {};
+    const outcomes = await Promise.allSettled(activeRooms.map((room) => Promise.resolve().then(() => room.leave())));
+    const failures = outcomes.filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+    if (failures.length) {
+      for (const failure of failures) console.error('Could not close a chat room.', failure.reason);
+      throw new Error('Some chat rooms could not be closed.');
+    }
+  }, []);
+
+  return { rooms, send, wipe, wipeAll, closeAll };
 }

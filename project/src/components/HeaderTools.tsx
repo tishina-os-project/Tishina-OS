@@ -18,9 +18,11 @@ const MODES: {
 export default function HeaderTools({
   actionLabel,
   onAction,
+  onSilence,
 }: {
   actionLabel: string;
   onAction: () => void;
+  onSilence: () => void;
 }) {
   const { theme, setTheme } = useTheme();
   const { language, setLanguage, t } = useLanguage();
@@ -83,6 +85,9 @@ export default function HeaderTools({
       </div>
       <button type="button" className="chat-link" onClick={onAction}>
         {actionLabel}
+      </button>
+      <button type="button" className="silence-button" onClick={onSilence}>
+        {t('silence')}
       </button>
     </div>
   );

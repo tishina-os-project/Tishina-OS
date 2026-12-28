@@ -162,6 +162,8 @@ export async function searchWeb(
       method: 'GET',
       headers: { Accept: 'application/json' },
       cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
       referrerPolicy: 'no-referrer',
       signal,
     });
