@@ -8,7 +8,7 @@ readonly WORKSPACE_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 readonly APP_DIR="${WORKSPACE_DIR}/project"
 readonly OUTPUT_DIR="${TISHINA_ISO_OUTPUT_DIR:-${WORKSPACE_DIR}}"
 readonly ISO_NAME="Tishina-OS-amd64.iso"
-readonly SEARX_IMAGE="docker.io/searxng/searxng:2025.12.1-ab8224c93@sha256:faa7118f9167c2c1e09a3fbb9bd87eee0905d76456d297e62e815646afc97037"
+readonly SEARX_IMAGE="docker.io/searxng/searxng@sha256:faa7118f9167c2c1e09a3fbb9bd87eee0905d76456d297e62e815646afc97037"
 readonly NGINX_IMAGE="docker.io/library/nginx:1.27-alpine"
 
 die() {
@@ -204,7 +204,7 @@ import sys
 path = Path(sys.argv[1])
 text = path.read_text(encoding="utf-8")
 for old, new in {
-    "docker.io/searxng/searxng:2025.12.1-ab8224c93@sha256:faa7118f9167c2c1e09a3fbb9bd87eee0905d76456d297e62e815646afc97037": "tishina/searxng:bundled",
+    "docker.io/searxng/searxng@sha256:faa7118f9167c2c1e09a3fbb9bd87eee0905d76456d297e62e815646afc97037": "tishina/searxng:bundled",
     "nginx:1.27-alpine": "tishina/search-gateway:bundled",
 }.items():
     if text.count(old) != 1:

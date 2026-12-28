@@ -468,7 +468,7 @@ SEARCH_CONFIG
 cat > "${SEARCH_ROOT}/docker-compose.yml" <<'TOR_SEARCH_COMPOSE'
 services:
   searxng:
-    image: docker.io/searxng/searxng:2025.12.1-ab8224c93@sha256:faa7118f9167c2c1e09a3fbb9bd87eee0905d76456d297e62e815646afc97037
+    image: docker.io/searxng/searxng@sha256:faa7118f9167c2c1e09a3fbb9bd87eee0905d76456d297e62e815646afc97037
     container_name: tishina-searxng
     restart: "no"
     network_mode: host
