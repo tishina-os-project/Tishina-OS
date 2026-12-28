@@ -324,8 +324,7 @@ chown -R apt-cacher-ng:apt-cacher-ng "${PROXY_DIR}"
 setpriv --reuid=apt-cacher-ng --regid=apt-cacher-ng --init-groups \
   apt-cacher-ng -c "${PROXY_DIR}" >"${BUILD_DIR}/apt-proxy.log" 2>&1 &
 PROXY_PID=$!
-python3 - "${PROXY_PORT}" "${PROXY_PID}" <<'PROXY_READY' ||
-  die "The local APT proxy failed to start; see ${BUILD_DIR}/apt-proxy.log."
+if ! python3 - "${PROXY_PORT}" "${PROXY_PID}" <<'PY'
 import os
 import socket
 import sys
@@ -344,7 +343,10 @@ for _ in range(100):
     time.sleep(0.1)
 else:
     raise SystemExit(1)
-PROXY_READY
+PY
+then
+  die "The local APT proxy failed to start; see ${BUILD_DIR}/apt-proxy.log."
+fi
 kill -0 "${PROXY_PID}" 2>/dev/null || die "The local APT proxy stopped unexpectedly."
 (
   export http_proxy="${APT_PROXY}" HTTP_PROXY="${APT_PROXY}"
