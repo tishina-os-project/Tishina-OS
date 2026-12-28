@@ -435,6 +435,21 @@ gateway = gateway_path.read_text(encoding="utf-8")
 for old, new in {
     "    listen 8080;": "    listen 127.0.0.1:8080;",
     "proxy_pass http://searxng:8080;": "proxy_pass http://127.0.0.1:8081;",
+    "    location / {\n": """    location = /_tishina_tor_guard {
+        internal;
+        proxy_pass http://127.0.0.1:8082/check?;
+        proxy_pass_request_body off;
+        proxy_pass_request_headers off;
+        proxy_set_header Content-Length "";
+    }
+
+    location / {
+        auth_request /_tishina_tor_guard;
+""",
+    '        add_header Access-Control-Allow-Headers "Accept" always;':
+        '        add_header Access-Control-Allow-Headers "Accept" always;\n'
+        '        add_header Access-Control-Expose-Headers "X-Tishina-Tor-Ready" always;\n'
+        '        add_header X-Tishina-Tor-Ready "1" always;',
 }.items():
     if gateway.count(old) != 1:
         raise SystemExit(f"Unexpected search gateway configuration: {old!r}")
@@ -513,12 +528,96 @@ exit 127
 COMPOSE_RUNNER
 chmod 0755 /usr/local/sbin/tishina-search-compose
 
+cat > /usr/local/sbin/tishina-tor-guard <<'TOR_GUARD'
+#!/usr/bin/env python3
+# Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import re
+import socket
+import sys
+
+
+def tor_ready():
+    try:
+        with socket.create_connection(("127.0.0.1", 9050), timeout=2) as socks:
+            socks.sendall(b"\x05\x01\x00")
+            reply = b""
+            while len(reply) < 2:
+                part = socks.recv(2 - len(reply))
+                if not part:
+                    return False
+                reply += part
+            if reply != b"\x05\x00":
+                return False
+
+        cookie = Path("/run/tor/control.authcookie").read_bytes()
+        if len(cookie) != 32:
+            return False
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+            control.settimeout(2)
+            control.connect("/run/tor/tishina-control")
+            stream = control.makefile("rb")
+            control.sendall(b"AUTHENTICATE " + cookie.hex().encode("ascii") + b"\r\n")
+            if stream.readline(4096) != b"250 OK\r\n":
+                return False
+            control.sendall(b"GETINFO status/bootstrap-phase\r\n")
+            ready = False
+            for _ in range(32):
+                line = stream.readline(4096)
+                if not line:
+                    return False
+                if line.startswith(b"250-status/bootstrap-phase="):
+                    ready = bool(re.search(rb"(?:^| )PROGRESS=100(?: |$)", line.strip()))
+                if line == b"250 OK\r\n":
+                    return ready
+                if not line.startswith(b"250-"):
+                    return False
+    except OSError as error:
+        print(f"Tor readiness check failed: {error}", file=sys.stderr)
+    return False
+
+
+class Guard(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/check":
+            self.send_response(404)
+        else:
+            self.send_response(204 if tor_ready() else 403)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", 8082), Guard).serve_forever()
+TOR_GUARD
+chmod 0755 /usr/local/sbin/tishina-tor-guard
+
+cat > /etc/systemd/system/tishina-tor-guard.service <<'TOR_GUARD_UNIT'
+[Unit]
+Description=Tishina local Tor readiness guard
+Requires=tor@default.service tishina-tor-lockdown.service
+After=tor@default.service tishina-tor-lockdown.service
+BindsTo=tor@default.service tishina-tor-lockdown.service
+
+[Service]
+DynamicUser=yes
+SupplementaryGroups=debian-tor
+ExecStart=/usr/local/sbin/tishina-tor-guard
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET
+TOR_GUARD_UNIT
+
 cat > /etc/systemd/system/tishina-search.service <<'SEARCH_UNIT'
 [Unit]
 Description=Tishina local SearXNG search services
-Requires=docker.service tishina-tor-lockdown.service tor@default.service
-After=docker.service tishina-tor-lockdown.service tor@default.service network-online.target
-BindsTo=tor@default.service tishina-tor-lockdown.service
+Requires=docker.service tishina-tor-lockdown.service tor@default.service tishina-tor-guard.service
+After=docker.service tishina-tor-lockdown.service tor@default.service tishina-tor-guard.service network-online.target
+BindsTo=tor@default.service tishina-tor-lockdown.service tishina-tor-guard.service
 Wants=network-online.target
 
 [Service]
@@ -542,7 +641,7 @@ else
   die "Docker Compose could not be invoked for configuration validation."
 fi
 
-log "Configuring the LibreWolf homepage"
+log "Configuring LibreWolf to use Tor"
 install -d -m 0755 /usr/lib/librewolf/distribution
 cat > /usr/lib/librewolf/distribution/policies.json <<'LIBREWOLF_POLICY'
 {
@@ -551,6 +650,21 @@ cat > /usr/lib/librewolf/distribution/policies.json <<'LIBREWOLF_POLICY'
       "URL": "http://127.0.0.1:4173/",
       "StartPage": "homepage",
       "Locked": false
+    },
+    "Proxy": {
+      "Mode": "manual",
+      "SOCKSProxy": "127.0.0.1:9050",
+      "SOCKSVersion": 5,
+      "UseProxyForDNS": true,
+      "Passthrough": "localhost, 127.0.0.1, ::1",
+      "Locked": true
+    },
+    "Preferences": {
+      "network.proxy.socks_remote_dns": { "Value": true, "Status": "locked" },
+      "network.trr.mode": { "Value": 5, "Status": "locked" },
+      "media.peerconnection.enabled": { "Value": true, "Status": "locked" },
+      "media.peerconnection.ice.proxy_only_if_behind_proxy": { "Value": true, "Status": "locked" },
+      "media.peerconnection.ice.default_address_only": { "Value": true, "Status": "locked" }
     },
     "OverrideFirstRunPage": "",
     "DisableTelemetry": true
@@ -565,6 +679,11 @@ if ! grep -Fqx 'Include /etc/tor/torrc.d/*.conf' /etc/tor/torrc; then
 fi
 cat > /etc/tor/torrc.d/90-tishina.conf <<'TOR_CONFIG'
 SocksPort 127.0.0.1:9050 IsolateSOCKSAuth
+ControlSocket /run/tor/tishina-control
+ControlSocketsGroupWritable 1
+CookieAuthentication 1
+CookieAuthFile /run/tor/control.authcookie
+CookieAuthFileGroupReadable 1
 TOR_CONFIG
 
 log "Installing per-device Yggdrasil identity and private-mesh enrollment"

@@ -1,7 +1,7 @@
 ﻿/*! Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components */
 import { useEffect, useState, useRef } from 'react';
 import Wordmark from '@/components/Wordmark';
-import HeaderTools from '@/components/HeaderTools';
+import HeaderTools, { SilenceButton } from '@/components/HeaderTools';
 import { useLanguage } from '@/useLanguage';
 import type { Route } from '@/router';
 import { searchWeb, type SearchHit } from '@/lib/searxng';
@@ -67,7 +67,8 @@ export default function HomeView({
   return (
     <div className="home">
       <div className="home-top">
-        <HeaderTools actionLabel={t('chatLabel')} onAction={onOpenChat} onSilence={onSilence} />
+        <SilenceButton onSilence={onSilence} />
+        <HeaderTools actionLabel={t('chatLabel')} onAction={onOpenChat} />
       </div>
 
       <main className="home-main">
@@ -101,15 +102,15 @@ export default function HomeView({
               <button type="button" className="gbtn" onClick={clearResults}>{t('clearSearchResults')}</button>
             )}
           </div>
-          <p className="home-note">{t('localTorUnverified')}</p>
           {searching && <p className="home-note" role="status">{t('searching')}</p>}
           {searchError && <p id="local-search-error" className="address-error" role="alert">{t('localSearchBlocked')}</p>}
         </form>
         {results !== null && (
           <section className="home-results" aria-label={t('searchResults')}>
+            {results.length > 0 && <p className="home-note">{t('resultLinksBlocked')}</p>}
             {results.length === 0 ? <p>{t('noResults')}</p> : results.map((result) => (
               <article className="result" key={result.url}>
-                <a className="result-title" href={result.url} rel="noreferrer">{result.title}</a>
+                <span className="result-title">{result.title}</span>
                 <div className="result-site">{result.url}</div>
                 {result.content && <p>{result.content}</p>}
               </article>

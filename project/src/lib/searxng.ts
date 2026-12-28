@@ -175,14 +175,14 @@ export async function searchWeb(
     );
   }
 
-  const body = await response.text();
-  if (!response.ok) {
+  if (!response.ok || response.headers.get('X-Tishina-Tor-Ready') !== '1') {
     throw new SearchEngineError(
-      `Local search engine returned HTTP ${response.status}.`,
+      `Local search unavailable or Tor status unverified (HTTP ${response.status}).`,
       'http',
     );
   }
 
+  const body = await response.text();
   let parsed: { results?: RawHit[]; suggestions?: string[]; unresponsive_engines?: [string, string][] };
   try {
     parsed = JSON.parse(body) as typeof parsed;

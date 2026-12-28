@@ -16,7 +16,7 @@ import {
   UserRound,
   X,
 } from 'lucide-react';
-import HeaderTools from '@/components/HeaderTools';
+import HeaderTools, { SilenceButton } from '@/components/HeaderTools';
 import Wordmark from '@/components/Wordmark';
 import { LANGUAGES } from '@/i18n';
 import { useLanguage } from '@/useLanguage';
@@ -382,15 +382,18 @@ export default function ChatTab({ onNavigate, onSilence }: {
   return (
     <div className="bezglas">
       <header className="bezglas-top">
-        <div className="bezglas-brand">
-          <Wordmark size="small" onClick={exitChat} />
-          <span>Bezglas Chat</span>
+        <div className="bezglas-header-start">
+          <SilenceButton onSilence={() => {
+            silencedRef.current = true;
+            exitWipeStarted.current = true;
+            onSilence(closeAll());
+          }} />
+          <div className="bezglas-brand">
+            <Wordmark size="small" onClick={exitChat} />
+            <span>Bezglas Chat</span>
+          </div>
         </div>
-        <HeaderTools actionLabel={t('backToSearch')} onAction={exitChat} onSilence={() => {
-          silencedRef.current = true;
-          exitWipeStarted.current = true;
-          onSilence(closeAll());
-        }} />
+        <HeaderTools actionLabel={t('backToSearch')} onAction={exitChat} />
       </header>
 
       <main className="messenger">

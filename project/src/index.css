@@ -420,8 +420,9 @@ a {
 
 .home-top {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
+  gap: 12px;
   min-height: 60px;
   padding: 8px 16px 0 20px;
 }
@@ -771,6 +772,16 @@ a {
   text-decoration: underline;
 }
 
+.home-results .result-title {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.home-results .result:hover .result-title {
+  text-decoration: none;
+}
+
 .snippet {
   margin: 0;
   color: var(--muted);
@@ -1008,6 +1019,12 @@ a {
 .bezglas-brand {
   display: flex;
   align-items: baseline;
+  gap: 12px;
+}
+
+.bezglas-header-start {
+  display: flex;
+  align-items: center;
   gap: 12px;
 }
 
@@ -2022,6 +2039,9 @@ a {
   .chat-link, .silence-button { padding: 8px 6px; }
   .bezglas-brand { flex-shrink: 0; }
   .bezglas-brand span {
+    display: none;
+  }
+  .bezglas-header-start .bezglas-brand {
     display: none;
   }
   .messenger {
