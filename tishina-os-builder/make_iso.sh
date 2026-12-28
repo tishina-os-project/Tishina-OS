@@ -23,11 +23,9 @@ source /etc/os-release
 [[ "${ID:-}" == "debian" && "${VERSION_CODENAME:-}" == "bookworm" ]] ||
   die "A Debian Bookworm build environment is required."
 [[ "$(dpkg --print-architecture)" == "amd64" ]] || die "The build environment must be amd64."
-for command in lb npm node skopeo python3 tar xorriso mksquashfs apt-cacher-ng setpriv; do
+for command in lb npm node skopeo python3 tar xorriso mksquashfs; do
   command -v "${command}" >/dev/null || die "Missing required command: ${command}"
 done
-python3 -c 'import os, socket, sys, time' ||
-  die "Python 3 standard library modules required by the APT proxy check are unavailable."
 [[ -d "${OUTPUT_DIR}" ]] || die "Output directory does not exist: ${OUTPUT_DIR}"
 for output in "${ISO_NAME}" "${ISO_NAME}.sha3-512" "${ISO_NAME}.sha256"; do
   [[ ! -e "${OUTPUT_DIR}/${output}" ]] || die "Refusing to overwrite ${OUTPUT_DIR}/${output}."
@@ -39,17 +37,8 @@ grep -Fq "image: nginx:1.27-alpine" "${SCRIPT_DIR}/build_tishina_os.sh" ||
 
 BUILD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tishina-iso.XXXXXXXX")"
 printf 'Build workspace: %s\n' "${BUILD_DIR}"
-PROXY_DIR=""
-PROXY_PID=""
 cleanup() {
   local status=$?
-  if [[ -n "${PROXY_PID}" ]]; then
-    kill "${PROXY_PID}" 2>/dev/null || true
-    wait "${PROXY_PID}" 2>/dev/null || true
-  fi
-  if [[ -n "${PROXY_DIR}" ]]; then
-    rm -rf -- "${PROXY_DIR}"
-  fi
   if [[ ${status} -ne 0 ]]; then
     printf 'Build failed; workspace retained at %s\n' "${BUILD_DIR}" >&2
   fi
@@ -68,25 +57,26 @@ cp -a "${APP_DIR}/package.json" "${APP_DIR}/package-lock.json" "${APP_DIR}/index
 )
 
 cd "${BUILD_DIR}"
-PROXY_PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
-readonly APT_PROXY="http://127.0.0.1:${PROXY_PORT}"
-lb config \
-  --mode debian \
-  --distribution bookworm \
-  --architecture amd64 \
-  --apt-http-proxy "${APT_PROXY}" \
-  --mirror-bootstrap "http://deb.debian.org/debian/" \
-  --mirror-chroot "http://deb.debian.org/debian/" \
-  --mirror-chroot-security "http://security.debian.org/debian-security/" \
-  --mirror-binary "http://deb.debian.org/debian/" \
-  --mirror-binary-security "http://security.debian.org/debian-security/" \
-  --binary-image iso-hybrid \
-  --bootloaders "syslinux grub-efi" \
-  --archive-areas "main contrib non-free non-free-firmware" \
-  --debian-installer none \
-  --bootappend-live "boot=live components hostname=tishina" \
-  --iso-volume "TISHINA_OS" \
-  --uefi-secure-boot disable
+(
+  unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY LB_APT_HTTP_PROXY
+  lb config \
+    --ignore-system-defaults \
+    --mode debian \
+    --distribution bookworm \
+    --architecture amd64 \
+    --mirror-bootstrap "http://deb.debian.org/debian/" \
+    --mirror-chroot "http://deb.debian.org/debian/" \
+    --mirror-chroot-security "http://security.debian.org/debian-security/" \
+    --mirror-binary "http://deb.debian.org/debian/" \
+    --mirror-binary-security "http://security.debian.org/debian-security/" \
+    --binary-image iso-hybrid \
+    --bootloaders "syslinux grub-efi" \
+    --archive-areas "main contrib non-free non-free-firmware" \
+    --debian-installer none \
+    --bootappend-live "boot=live components hostname=tishina" \
+    --iso-volume "TISHINA_OS" \
+    --uefi-secure-boot disable
+)
 
 install -d config/package-lists config/hooks/live
 cat > config/package-lists/tishina.list.chroot <<'PACKAGES'
@@ -308,56 +298,8 @@ rm -f -- /var/lib/dbus/machine-id
 CHROOT_HOOK
 chmod 0755 config/hooks/live/090-tishina.hook.chroot
 
-PROXY_DIR="$(mktemp -d /tmp/tishina-apt-proxy.XXXXXXXX)"
-install -d "${PROXY_DIR}/cache" "${PROXY_DIR}/log"
-cat > "${PROXY_DIR}/acng.conf" <<APT_PROXY_CONFIG
-CacheDir: ${PROXY_DIR}/cache
-LogDir: ${PROXY_DIR}/log
-Port: ${PROXY_PORT}
-ForeGround: 1
-ForceManaged: 1
-RedirMax: 5
-Remap-debian: http://deb.debian.org/debian ; http://deb.debian.org/debian
-Remap-security: http://security.debian.org/debian-security ; http://security.debian.org/debian-security
-APT_PROXY_CONFIG
-printf 'WARNING: The build APT proxy listens on all interfaces; use an isolated build environment.\n' >&2
-setpriv --bounding-set=-all,+net_bind_service --inh-caps=-all --ambient-caps=-all \
-  apt-cacher-ng -c "${PROXY_DIR}" >"${BUILD_DIR}/apt-proxy.log" 2>&1 &
-PROXY_PID=$!
-if ! python3 - "${PROXY_PORT}" "${PROXY_PID}" <<'PY'
-import os
-import socket
-import sys
-import time
-
-port, pid = map(int, sys.argv[1:])
-last_error = "the proxy did not return an HTTP response"
-for _ in range(100):
-    try:
-        os.kill(pid, 0)
-        with socket.create_connection(("127.0.0.1", port), timeout=1) as connection:
-            connection.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
-            response = connection.recv(16)
-            if response.startswith(b"HTTP/"):
-                break
-            last_error = f"unexpected HTTP response: {response!r}"
-    except OSError as error:
-        last_error = str(error)
-    time.sleep(0.1)
-else:
-    print(f"APT proxy readiness check failed: {last_error}", file=sys.stderr)
-    raise SystemExit(1)
-PY
-then
-  cat "${BUILD_DIR}/apt-proxy.log" >&2 ||
-    printf 'WARNING: Could not read the APT proxy log.\n' >&2
-  die "The local APT proxy failed to start; see ${BUILD_DIR}/apt-proxy.log."
-fi
-kill -0 "${PROXY_PID}" 2>/dev/null || die "The local APT proxy stopped unexpectedly."
 (
-  export http_proxy="${APT_PROXY}" HTTP_PROXY="${APT_PROXY}"
-  export https_proxy="${APT_PROXY}" HTTPS_PROXY="${APT_PROXY}"
-  export no_proxy="" NO_PROXY=""
+  unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY LB_APT_HTTP_PROXY
   lb build
 )
 [[ -s live-image-amd64.hybrid.iso ]] || die "live-build did not produce the expected hybrid ISO."
