@@ -7,8 +7,6 @@ readonly SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly WORKSPACE_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 readonly APP_DIR="${TISHINA_APP_DIR:-${WORKSPACE_DIR}/project}"
 readonly TOR_SIGNING_FINGERPRINT="EF6E286DDA85EA2A4BA7DE684E2C6E8793298290"
-readonly YGGDRASIL_SIGNING_FINGERPRINT="1C5162E133015D81A811239D1840CDAC6011C5EA"
-readonly YGGDRASIL_REPOSITORY="https://neilalexander.s3.dualstack.eu-west-2.amazonaws.com/deb/"
 readonly TOR_DISTRIBUTION="https://dist.torproject.org/torbrowser"
 readonly PORTMASTER_DISTRIBUTION="https://updates.safing.io/latest"
 readonly RELEASE_PUBLIC_KEY="${TISHINA_RELEASE_PUBLIC_KEY:-${SCRIPT_DIR}/release-public-key.asc}"
@@ -204,23 +202,6 @@ PORTMASTER_CONFIG_JSON
   install -m 0600 "${TEMP_DIR}/portmaster-config.json" "${PORTMASTER_CONFIG}"
 fi
 
-log "Adding the signed Yggdrasil package repository"
-curl --fail --silent --show-error --location \
-  "${YGGDRASIL_REPOSITORY}key.txt" \
-  --output "${TEMP_DIR}/yggdrasil-key.txt"
-gpg --batch --dearmor --yes \
-  --output "${TEMP_DIR}/yggdrasil-keyring.gpg" \
-  "${TEMP_DIR}/yggdrasil-key.txt"
-YGGDRASIL_ACTUAL_FINGERPRINT="$(
-  gpg --show-keys --with-colons "${TEMP_DIR}/yggdrasil-keyring.gpg" |
-    awk -F: '$1 == "fpr" { print $10; exit }'
-)"
-[[ "${YGGDRASIL_ACTUAL_FINGERPRINT}" == "${YGGDRASIL_SIGNING_FINGERPRINT}" ]] ||
-  die "Yggdrasil repository signing-key fingerprint did not match the pinned value."
-install -m 0644 "${TEMP_DIR}/yggdrasil-keyring.gpg" /usr/share/keyrings/yggdrasil-archive-keyring.gpg
-printf 'deb [signed-by=/usr/share/keyrings/yggdrasil-archive-keyring.gpg] %s debian yggdrasil\n' \
-  "${YGGDRASIL_REPOSITORY}" > /etc/apt/sources.list.d/yggdrasil.list
-
 log "Adding LibreWolf's Debian-family repository"
 extrepo enable librewolf
 extrepo update librewolf
@@ -236,8 +217,22 @@ else
   die "No Docker Compose package is available from the configured apt repositories."
 fi
 
-log "Installing Yggdrasil, LibreWolf, and Docker Compose"
-apt-get install -y --no-install-recommends yggdrasil librewolf "${COMPOSE_PACKAGE}"
+log "Installing LibreWolf and Docker Compose"
+apt-get install -y --no-install-recommends librewolf "${COMPOSE_PACKAGE}"
+
+log "Attempting to install Yggdrasil from configured repositories"
+YGGDRASIL_SUPPORTED=0
+if apt-get install -y --no-install-recommends yggdrasil; then
+  if YGGDRASIL_VERSION="$(yggdrasil -version 2>&1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)" &&
+    [[ -n "${YGGDRASIL_VERSION}" ]] &&
+    dpkg --compare-versions "${YGGDRASIL_VERSION}" ge 0.5.14; then
+    YGGDRASIL_SUPPORTED=1
+  else
+    printf 'WARNING: Yggdrasil 0.5.14 or newer is required for mesh setup; skipping it.\n' >&2
+  fi
+else
+  printf 'WARNING: Yggdrasil installation failed; skipping it.\n' >&2
+fi
 
 log "Installing and verifying the current Tor Browser bundle"
 case "$(dpkg --print-architecture)" in
@@ -246,57 +241,64 @@ case "$(dpkg --print-architecture)" in
   *) die "Tor Browser bundles are not configured for architecture $(dpkg --print-architecture)." ;;
 esac
 
-TOR_VERSION="$(
+TOR_BROWSER_DOWNLOADED=0
+if TOR_VERSION="$(
   curl --fail --silent --show-error --location "${TOR_DISTRIBUTION}/" |
     grep -oE 'href="[0-9]+\.[0-9]+(\.[0-9]+)?/' |
     cut -d '"' -f 2 |
     tr -d '/' |
     sort -Vu |
     tail -n 1
-)"
-[[ -n "${TOR_VERSION}" ]] || die "Could not determine the latest stable Tor Browser release."
-
-TOR_ARCHIVE="tor-browser-linux-${TOR_ARCH}-${TOR_VERSION}.tar.xz"
-TOR_URL="${TOR_DISTRIBUTION}/${TOR_VERSION}/${TOR_ARCHIVE}"
-curl --fail --silent --show-error --location --retry 3 \
-  "${TOR_URL}" --output "${TEMP_DIR}/${TOR_ARCHIVE}"
-curl --fail --silent --show-error --location --retry 3 \
-  "${TOR_URL}.asc" --output "${TEMP_DIR}/${TOR_ARCHIVE}.asc"
-curl --fail --silent --show-error --location --retry 3 \
-  "https://keys.openpgp.org/vks/v1/by-fingerprint/${TOR_SIGNING_FINGERPRINT}" \
-  --output "${TEMP_DIR}/tor-browser-signing-key.asc"
-
-TOR_ACTUAL_FINGERPRINT="$(
-  gpg --show-keys --with-colons "${TEMP_DIR}/tor-browser-signing-key.asc" |
-    awk -F: '$1 == "fpr" { print $10; exit }'
-)"
-[[ "${TOR_ACTUAL_FINGERPRINT}" == "${TOR_SIGNING_FINGERPRINT}" ]] ||
-  die "Tor Browser signing-key fingerprint did not match the pinned value."
-
-install -d -m 0700 "${TEMP_DIR}/gnupg"
-gpg --batch --homedir "${TEMP_DIR}/gnupg" --import "${TEMP_DIR}/tor-browser-signing-key.asc" >/dev/null
-TOR_VERIFY_STATUS="$(
-  gpg --batch --homedir "${TEMP_DIR}/gnupg" --status-fd=1 \
-    --verify "${TEMP_DIR}/${TOR_ARCHIVE}.asc" "${TEMP_DIR}/${TOR_ARCHIVE}" 2>&1
-)"
-printf '%s\n' "${TOR_VERIFY_STATUS}" |
-  awk -v expected="${TOR_SIGNING_FINGERPRINT}" \
-    '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && ($3 == expected || $NF == expected) { valid = 1 }
-     END { exit !valid }' ||
-  die "Tor Browser signature verification failed."
-
-tar -xJf "${TEMP_DIR}/${TOR_ARCHIVE}" -C "${TEMP_DIR}"
-[[ -x "${TEMP_DIR}/tor-browser/Browser/start-tor-browser" ]] ||
-  die "The verified Tor Browser archive had an unexpected layout."
-install -d -m 0755 /opt/tishina
-if [[ ! -x "/opt/tishina/tor-browser-${TOR_VERSION}/Browser/start-tor-browser" ]]; then
-  mv "${TEMP_DIR}/tor-browser" "/opt/tishina/tor-browser-${TOR_VERSION}"
+)" && [[ -n "${TOR_VERSION}" ]]; then
+  TOR_ARCHIVE="tor-browser-linux-${TOR_ARCH}-${TOR_VERSION}.tar.xz"
+  TOR_URL="${TOR_DISTRIBUTION}/${TOR_VERSION}/${TOR_ARCHIVE}"
+  if curl --fail --silent --show-error --location --retry 3 \
+    "${TOR_URL}" --output "${TEMP_DIR}/${TOR_ARCHIVE}" &&
+    curl --fail --silent --show-error --location --retry 3 \
+      "${TOR_URL}.asc" --output "${TEMP_DIR}/${TOR_ARCHIVE}.asc" &&
+    curl --fail --silent --show-error --location --retry 3 \
+      "https://keys.openpgp.org/vks/v1/by-fingerprint/${TOR_SIGNING_FINGERPRINT}" \
+      --output "${TEMP_DIR}/tor-browser-signing-key.asc"; then
+    TOR_BROWSER_DOWNLOADED=1
+  else
+    printf 'WARNING: Tor Browser download failed; continuing without its bundle.\n' >&2
+  fi
+else
+  printf 'WARNING: Could not determine the Tor Browser version; continuing without its bundle.\n' >&2
 fi
-ln -sfn "tor-browser-${TOR_VERSION}" /opt/tishina/tor-browser
-chown -R root:root "/opt/tishina/tor-browser-${TOR_VERSION}"
-chmod -R go-w "/opt/tishina/tor-browser-${TOR_VERSION}"
 
-cat > /usr/local/bin/tishina-tor-browser <<'TOR_LAUNCHER'
+if [[ "${TOR_BROWSER_DOWNLOADED}" -eq 1 ]]; then
+  TOR_ACTUAL_FINGERPRINT="$(
+    gpg --show-keys --with-colons "${TEMP_DIR}/tor-browser-signing-key.asc" |
+      awk -F: '$1 == "fpr" { print $10; exit }'
+  )"
+  [[ "${TOR_ACTUAL_FINGERPRINT}" == "${TOR_SIGNING_FINGERPRINT}" ]] ||
+    die "Tor Browser signing-key fingerprint did not match the pinned value."
+
+  install -d -m 0700 "${TEMP_DIR}/gnupg"
+  gpg --batch --homedir "${TEMP_DIR}/gnupg" --import "${TEMP_DIR}/tor-browser-signing-key.asc" >/dev/null
+  TOR_VERIFY_STATUS="$(
+    gpg --batch --homedir "${TEMP_DIR}/gnupg" --status-fd=1 \
+      --verify "${TEMP_DIR}/${TOR_ARCHIVE}.asc" "${TEMP_DIR}/${TOR_ARCHIVE}" 2>&1
+  )"
+  printf '%s\n' "${TOR_VERIFY_STATUS}" |
+    awk -v expected="${TOR_SIGNING_FINGERPRINT}" \
+      '$1 == "[GNUPG:]" && $2 == "VALIDSIG" && ($3 == expected || $NF == expected) { valid = 1 }
+       END { exit !valid }' ||
+    die "Tor Browser signature verification failed."
+
+  tar -xJf "${TEMP_DIR}/${TOR_ARCHIVE}" -C "${TEMP_DIR}"
+  [[ -x "${TEMP_DIR}/tor-browser/Browser/start-tor-browser" ]] ||
+    die "The verified Tor Browser archive had an unexpected layout."
+  install -d -m 0755 /opt/tishina
+  if [[ ! -x "/opt/tishina/tor-browser-${TOR_VERSION}/Browser/start-tor-browser" ]]; then
+    mv "${TEMP_DIR}/tor-browser" "/opt/tishina/tor-browser-${TOR_VERSION}"
+  fi
+  ln -sfn "tor-browser-${TOR_VERSION}" /opt/tishina/tor-browser
+  chown -R root:root "/opt/tishina/tor-browser-${TOR_VERSION}"
+  chmod -R go-w "/opt/tishina/tor-browser-${TOR_VERSION}"
+
+  cat > /usr/local/bin/tishina-tor-browser <<'TOR_LAUNCHER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 seed="/opt/tishina/tor-browser"
@@ -307,10 +309,10 @@ if [[ ! -x "${user_dir}/Browser/start-tor-browser" ]]; then
 fi
 exec "${user_dir}/Browser/start-tor-browser" --detach "$@"
 TOR_LAUNCHER
-chmod 0755 /usr/local/bin/tishina-tor-browser
+  chmod 0755 /usr/local/bin/tishina-tor-browser
 
-install -d -m 0755 /usr/share/applications
-cat > /usr/share/applications/tishina-tor-browser.desktop <<'TOR_DESKTOP'
+  install -d -m 0755 /usr/share/applications
+  cat > /usr/share/applications/tishina-tor-browser.desktop <<'TOR_DESKTOP'
 [Desktop Entry]
 Name=Tor Browser
 Comment=Browse the web privately with Tor
@@ -322,6 +324,7 @@ Categories=Network;WebBrowser;
 StartupNotify=true
 MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
 TOR_DESKTOP
+fi
 
 log "Configuring system DNS over TLS with AdGuard DNS"
 install -d -m 0755 /etc/systemd/resolved.conf.d /etc/NetworkManager/conf.d
@@ -713,17 +716,9 @@ CookieAuthFile /run/tor/control.authcookie
 CookieAuthFileGroupReadable 1
 TOR_CONFIG
 
-log "Installing per-device Yggdrasil identity and private-mesh enrollment"
-YGGDRASIL_VERSION="$(
-  yggdrasil -version 2>&1 |
-    grep -oE '[0-9]+\.[0-9]+\.[0-9]+' |
-    head -n 1
-)"
-[[ -n "${YGGDRASIL_VERSION}" ]] || die "Could not determine the installed Yggdrasil version."
-dpkg --compare-versions "${YGGDRASIL_VERSION}" ge 0.5.14 ||
-  die "Yggdrasil ${YGGDRASIL_VERSION} is too old for GroupPassword; install 0.5.14 or newer."
-
-cat > /usr/local/sbin/tishina-yggdrasil-init <<'YGG_INIT'
+if [[ "${YGGDRASIL_SUPPORTED}" -eq 1 ]]; then
+  log "Installing per-device Yggdrasil identity and private-mesh enrollment"
+  cat > /usr/local/sbin/tishina-yggdrasil-init <<'YGG_INIT'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 config="/etc/yggdrasil.conf"
@@ -744,9 +739,9 @@ chmod 0600 "${temporary}"
 mv -f -- "${temporary}" "${config}"
 trap - EXIT
 YGG_INIT
-chmod 0750 /usr/local/sbin/tishina-yggdrasil-init
+  chmod 0750 /usr/local/sbin/tishina-yggdrasil-init
 
-cat > /usr/local/sbin/tishina-mesh-enroll <<'MESH_ENROLL'
+  cat > /usr/local/sbin/tishina-mesh-enroll <<'MESH_ENROLL'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
@@ -860,9 +855,9 @@ fi
 printf '\nPrivate mesh configured. Share this node public key with authorized peers using a trusted channel.\n'
 yggdrasilctl getSelf
 MESH_ENROLL
-chmod 0750 /usr/local/sbin/tishina-mesh-enroll
+  chmod 0750 /usr/local/sbin/tishina-mesh-enroll
 
-cat > /etc/systemd/system/tishina-yggdrasil-init.service <<'YGG_UNIT'
+  cat > /etc/systemd/system/tishina-yggdrasil-init.service <<'YGG_UNIT'
 [Unit]
 Description=Generate this device's Yggdrasil identity
 Before=yggdrasil.service
@@ -876,6 +871,7 @@ RemainAfterExit=yes
 [Install]
 WantedBy=multi-user.target
 YGG_UNIT
+fi
 rm -f /etc/yggdrasil.conf
 
 log "Applying Tishina OS branding and dark desktop defaults"
@@ -1016,8 +1012,14 @@ systemctl --root=/ enable tor@default.service
 if [[ "${PORTMASTER_INSTALLED}" -eq 1 ]]; then
   systemctl --root=/ enable portmaster.service
 fi
-systemctl --root=/ enable tishina-yggdrasil-init.service
-systemctl --root=/ disable yggdrasil.service || true
+if [[ "${YGGDRASIL_SUPPORTED}" -eq 1 ]]; then
+  systemctl --root=/ enable tishina-yggdrasil-init.service
+fi
+if [[ -f /lib/systemd/system/yggdrasil.service ||
+  -f /usr/lib/systemd/system/yggdrasil.service ||
+  -f /etc/systemd/system/yggdrasil.service ]]; then
+  systemctl --root=/ disable yggdrasil.service
+fi
 
 cat <<'FINISHED'
 

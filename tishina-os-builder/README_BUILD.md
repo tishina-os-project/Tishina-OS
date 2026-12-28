@@ -1,7 +1,7 @@
 ﻿# Tishina OS build suite
 
 This suite prepares a Linux Mint or Debian-based Cubic chroot with Tishina
-branding, LibreWolf, Tor, Safing Portmaster, a private-mesh enrollment tool,
+branding, LibreWolf, Tor, optional Safing Portmaster and private-mesh tools,
 Docker, and the local Tishina Search web app. The original customization
 script can be used with Cubic; `make_iso.sh` also configures live-build to
 produce a Debian Bookworm hybrid ISO.
@@ -24,12 +24,14 @@ the search container images during the build so the configured firewall does
 not require them to be pulled at runtime. Temporary copies of the chroot inputs
 increase peak disk usage; the build needs sufficient free space.
 
-The build is not limited to Debian `main`: LibreWolf and the required newer
-Yggdrasil come from external repositories, Portmaster comes from its vendor,
-and the ISO includes packages from Debian `non-free-firmware`.
-Downloads of the Yggdrasil repository key and Tor Browser files and signing key
-are required and still stop the build on failure. `npm ci` and the SearXNG and
-gateway image downloads also require their respective sources to be available.
+The build is not limited to Debian `main`: LibreWolf uses an external repository,
+Portmaster comes from its vendor, and the ISO includes Debian
+`non-free-firmware`. Yggdrasil installation is optional and uses configured
+repositories; the mesh tools require version 0.5.14 or newer. Debian Bookworm's
+0.4.7 package is too old for those tools. Tor Browser downloads are optional;
+if downloaded, its signature must still verify successfully. Package
+repositories, `npm ci`, and the SearXNG and gateway image downloads remain
+required and may stop the build when unavailable.
 
 The `Build Tishina OS ISO` workflow can also be started manually with a new
 release tag. Images larger than 1.9 GiB are uploaded as numbered
@@ -60,8 +62,8 @@ an isolated environment before use. Secure Boot may need to be disabled.
   changes package and system configuration in that chroot and enables services
   for the resulting image. Do not bypass this guard on a daily-use computer.
 - The image does **not** contain a shared Yggdrasil password or node private
-  key. Yggdrasil enrollment is blocked while the Tor-only firewall is active;
-  the initial configuration has no peers or listeners.
+  key. When supported Yggdrasil is available, enrollment is blocked while the
+  Tor-only firewall is active; the generated configuration has no peers or listeners.
 - The Tor-only nftables service is intended to deny IPv4 and IPv6 output
   except loopback and the `debian-tor` user, and to deny forwarded traffic.
   SearXNG uses host networking and the local Tor SOCKS proxy. UFW also denies
@@ -172,7 +174,7 @@ directories. If you stage them elsewhere, set `TISHINA_APP_DIR` to the staged
    ```
 
    The script installs packages, verifies the Tor Browser archive against its
-   pinned signing key, configures UFW and Tor-only nftables rules, stages the
+   pinned signing key if it was downloaded, configures UFW and Tor-only nftables rules, stages the
    local search app and SearXNG Compose project, and enables services for the installed
    system. It intentionally does not start Docker, UFW, Tor, Portmaster, or
    Yggdrasil in Cubic's shared build environment.
@@ -299,7 +301,7 @@ PY
 - Embedded release verification key (signed Cubic builds only):
   `/usr/share/tishina/release-public-key.asc`
 - Tor daemon SOCKS proxy: `127.0.0.1:9050`
-- Tor Browser: **Tor Browser** in the application menu. Its verified release
+- Tor Browser (if downloaded and verified): **Tor Browser** in the application menu. Its verified release
   bundle is seeded under `/opt/tishina` and copied to each user's data
   directory on first launch so that user-level updates can work.
 - Tor-only firewall: `systemctl status tishina-tor-lockdown`
