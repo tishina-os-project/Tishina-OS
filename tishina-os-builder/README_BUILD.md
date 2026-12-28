@@ -2,8 +2,42 @@
 
 This suite prepares a Linux Mint or Debian-based Cubic chroot with Tishina
 branding, LibreWolf, Tor, Safing Portmaster, a private-mesh enrollment tool,
-Docker, and the local Tishina Search web app. It does not create an ISO itself;
-Cubic performs the filesystem and boot-image assembly.
+Docker, and the local Tishina Search web app. The original customization
+script can be used with Cubic; `make_iso.sh` also configures live-build to
+produce a Debian Bookworm hybrid ISO.
+
+## Automated ISO build
+
+On a disposable Debian Bookworm amd64 build machine, install Node.js 22,
+live-build, debootstrap, xorriso, squashfs-tools, skopeo, Python 3, and the
+Syslinux/GRUB tools. Then run as root:
+
+```bash
+bash tishina-os-builder/make_iso.sh
+```
+
+The script builds the web app in a temporary workspace and writes
+`Tishina-OS-amd64.iso` plus `.sha3-512` and `.sha256` files in the workspace
+root. It refuses to overwrite existing outputs and reports the retained
+live-build directory; use live-build's cleanup before removing it. It downloads
+the search container images during the build so the configured firewall does
+not require them to be pulled at runtime.
+
+The `Build Tishina OS ISO` workflow can also be started manually with a new
+release tag. GitHub limits each release asset to less than 2 GiB; larger images
+are uploaded as numbered `.iso.part001`, `.iso.part002`, etc. Download all
+parts and reconstruct the image in order before verifying its checksums:
+
+```bash
+cat Tishina-OS-amd64.iso.part[0-9][0-9][0-9] > Tishina-OS-amd64.iso
+sha256sum --check Tishina-OS-amd64.iso.sha256
+```
+
+Verify SHA3-512 as shown in the integrity-seal section below, using the
+`.iso.sha3-512` file. These automated images are **unsigned** and contain no
+release verification key. Checksums do not prove authenticity. The build does
+not itself test booting, installation, or privacy protections; verify these in
+an isolated environment before use. Secure Boot may need to be disabled.
 
 ## Important security notes
 
@@ -49,7 +83,8 @@ Cubic performs the filesystem and boot-image assembly.
   LibreWolf, bundled Tor Browser, updates and other direct-network programs
   may not work without additional configuration.
 - The SHA3-512 file detects changes to an ISO but does not prove who built it.
-  The offline Ed25519 release key signs ISO files and manifests; users must
+  For signed Cubic releases, the offline Ed25519 release key signs ISO files
+  and manifests; users must
   verify the detached signatures against the embedded public key before using
   an image or update. This build suite has no automatic updater, so signature
   enforcement is not automatic.
@@ -95,7 +130,8 @@ tishina-os-builder/
   README_BUILD.md
 ```
 
-The public key is required. Generate the release keypair first, while offline,
+For the Cubic process below, the public key is required. Generate the release
+keypair first, while offline,
 as described in [Create the offline signing key](#3-create-the-offline-signing-key).
 Copy only `release-public-key.asc` into `tishina-os-builder/`; never put the
 private key or its USB directory in the build workspace or ISO inputs.
@@ -249,7 +285,7 @@ PY
 - Local SearXNG API: `http://127.0.0.1:8080/`
 - Docker stack: `systemctl status tishina-search`
 - Portmaster core: `systemctl status portmaster`
-- Embedded release verification key:
+- Embedded release verification key (signed Cubic builds only):
   `/usr/share/tishina/release-public-key.asc`
 - Tor daemon SOCKS proxy: `127.0.0.1:9050`
 - Tor Browser: **Tor Browser** in the application menu. Its verified release

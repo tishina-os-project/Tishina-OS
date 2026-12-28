@@ -77,12 +77,14 @@ esac
 [[ -f "${APP_DIR}/docker-compose.yml" ]] || die "Missing ${APP_DIR}/docker-compose.yml."
 [[ -f "${APP_DIR}/searxng/settings.yml" ]] || die "Missing ${APP_DIR}/searxng/settings.yml."
 [[ -f "${APP_DIR}/nginx/searxng.conf" ]] || die "Missing ${APP_DIR}/nginx/searxng.conf."
-[[ -s "${RELEASE_PUBLIC_KEY}" ]] ||
-  die "Release public key not found at ${RELEASE_PUBLIC_KEY}. Generate it offline and set TISHINA_RELEASE_PUBLIC_KEY or stage release-public-key.asc beside this script."
-grep -Fq -- "-----BEGIN PGP PUBLIC KEY BLOCK-----" "${RELEASE_PUBLIC_KEY}" ||
-  die "The release key must be an armored public key export."
-if grep -Fq -- "-----BEGIN PGP PRIVATE KEY BLOCK-----" "${RELEASE_PUBLIC_KEY}"; then
-  die "Never stage the release private key in the build workspace."
+if [[ "${TISHINA_UNSIGNED_IMAGE:-0}" != "1" ]]; then
+  [[ -s "${RELEASE_PUBLIC_KEY}" ]] ||
+    die "Release public key not found at ${RELEASE_PUBLIC_KEY}. Generate it offline and set TISHINA_RELEASE_PUBLIC_KEY or stage release-public-key.asc beside this script."
+  grep -Fq -- "-----BEGIN PGP PUBLIC KEY BLOCK-----" "${RELEASE_PUBLIC_KEY}" ||
+    die "The release key must be an armored public key export."
+  if grep -Fq -- "-----BEGIN PGP PRIVATE KEY BLOCK-----" "${RELEASE_PUBLIC_KEY}"; then
+    die "Never stage the release private key in the build workspace."
+  fi
 fi
 
 export DEBIAN_FRONTEND=noninteractive
@@ -125,17 +127,21 @@ Terminal=false
 Categories=Development;
 GIT_DESKTOP
 
-log "Validating the Tishina release verification key"
-gpg --batch --import-options show-only --dry-run --import "${RELEASE_PUBLIC_KEY}" >/dev/null 2>&1 ||
-  die "The release public key is not a valid OpenPGP key."
-RELEASE_KEY_COUNT="$(gpg --batch --with-colons --show-keys "${RELEASE_PUBLIC_KEY}" |
-  awk -F: '$1 == "pub" { count++ } END { print count+0 }')"
-[[ "${RELEASE_KEY_COUNT}" -eq 1 ]] ||
-  die "The release public key file must contain exactly one public key."
-RELEASE_KEY_ED25519_COUNT="$(gpg --batch --with-colons --show-keys "${RELEASE_PUBLIC_KEY}" |
-  awk -F: '$1 == "pub" && $4 == "22" { count++ } END { print count+0 }')"
-[[ "${RELEASE_KEY_ED25519_COUNT}" -eq 1 ]] ||
-  die "The release verification key must be Ed25519."
+if [[ "${TISHINA_UNSIGNED_IMAGE:-0}" == "1" ]]; then
+  log "Building without a release verification key; the image will not authenticate releases"
+else
+  log "Validating the Tishina release verification key"
+  gpg --batch --import-options show-only --dry-run --import "${RELEASE_PUBLIC_KEY}" >/dev/null 2>&1 ||
+    die "The release public key is not a valid OpenPGP key."
+  RELEASE_KEY_COUNT="$(gpg --batch --with-colons --show-keys "${RELEASE_PUBLIC_KEY}" |
+    awk -F: '$1 == "pub" { count++ } END { print count+0 }')"
+  [[ "${RELEASE_KEY_COUNT}" -eq 1 ]] ||
+    die "The release public key file must contain exactly one public key."
+  RELEASE_KEY_ED25519_COUNT="$(gpg --batch --with-colons --show-keys "${RELEASE_PUBLIC_KEY}" |
+    awk -F: '$1 == "pub" && $4 == "22" { count++ } END { print count+0 }')"
+  [[ "${RELEASE_KEY_ED25519_COUNT}" -eq 1 ]] ||
+    die "The release verification key must be Ed25519."
+fi
 
 log "Downloading and installing Safing Portmaster"
 case "$(dpkg --print-architecture)" in
@@ -407,7 +413,9 @@ log "Installing Tishina Search and configuring Docker auto-start"
 install -d -m 0755 "${WEB_ROOT}" "${SEARCH_ROOT}"
 install -d -m 0755 "${SEARCH_ROOT}/searxng"
 install -d -m 0755 /usr/share/tishina
-install -m 0644 "${RELEASE_PUBLIC_KEY}" /usr/share/tishina/release-public-key.asc
+if [[ "${TISHINA_UNSIGNED_IMAGE:-0}" != "1" ]]; then
+  install -m 0644 "${RELEASE_PUBLIC_KEY}" /usr/share/tishina/release-public-key.asc
+fi
 cp -a "${APP_DIR}/dist/." "${WEB_ROOT}/"
 install -m 0644 "${APP_DIR}/searxng/settings.yml" "${SEARCH_ROOT}/searxng/settings.yml"
 cp -a "${APP_DIR}/nginx" "${SEARCH_ROOT}/nginx"

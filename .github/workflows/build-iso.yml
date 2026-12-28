@@ -1,0 +1,106 @@
+# Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components
+name: Build Tishina OS ISO
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: New release tag for the image
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate release tag
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            echo "Release tag already exists; choose a new tag." >&2
+            exit 1
+          fi
+
+      - name: Build in Debian Bookworm
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            node:22-bookworm \
+            bash -Eeuo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                live-build debootstrap xorriso squashfs-tools apt-utils \
+                grub-pc-bin grub-efi-amd64-bin syslinux syslinux-common isolinux \
+                mtools dosfstools ca-certificates skopeo python3 curl gnupg
+              bash tishina-os-builder/make_iso.sh
+            '
+
+      - name: Upload release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          iso="Tishina-OS-amd64.iso"
+          [[ -s "$iso" && -s "$iso.sha3-512" && -s "$iso.sha256" ]]
+          sha256sum --check "$iso.sha256"
+          python3 - "$iso" "$iso.sha3-512" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import sys
+
+          image, checksum = map(Path, sys.argv[1:])
+          expected = checksum.read_text(encoding="ascii").split()
+          if len(expected) != 2 or expected[1] != image.name:
+              raise SystemExit("Invalid SHA3-512 checksum file.")
+          digest = hashlib.sha3_512()
+          with image.open("rb") as source:
+              for block in iter(lambda: source.read(8 * 1024 * 1024), b""):
+                  digest.update(block)
+          if digest.hexdigest() != expected[0]:
+              raise SystemExit("SHA3-512 checksum mismatch.")
+          PY
+          assets=("$iso.sha3-512" "$iso.sha256")
+          if (( $(stat -c '%s' "$iso") >= 2147483648 )); then
+            split --bytes=1900M --numeric-suffixes=1 --suffix-length=3 -- "$iso" "$iso.part"
+            parts=("$iso".part[0-9][0-9][0-9])
+            (( ${#parts[@]} > 1 ))
+            assets+=("${parts[@]}")
+            printf '%s\n' \
+              'The ISO is split into numbered parts. Download every part and reconstruct it:' \
+              '' \
+              '    cat Tishina-OS-amd64.iso.part[0-9][0-9][0-9] > Tishina-OS-amd64.iso' \
+              '' \
+              'Then verify the reconstructed ISO with the supplied checksums.' > "$RUNNER_TEMP/release-notes"
+          else
+            assets+=("$iso")
+            printf '%s\n' 'Verify the ISO with the supplied checksums before use.' > "$RUNNER_TEMP/release-notes"
+          fi
+          printf '\n%s\n' \
+            'This image is unsigned. Checksums do not establish authenticity.' \
+            'Boot, installation, and privacy protections have not been independently verified.' \
+            'Secure Boot may need to be disabled.' >> "$RUNNER_TEMP/release-notes"
+          gh release create "$RELEASE_TAG" --draft --target "$GITHUB_SHA" \
+            --title "Tishina OS $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes"
+          gh release upload "$RELEASE_TAG" "${assets[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false
