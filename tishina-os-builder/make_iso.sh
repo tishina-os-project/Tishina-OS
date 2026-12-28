@@ -26,6 +26,8 @@ source /etc/os-release
 for command in lb npm node skopeo python3 tar xorriso mksquashfs apt-cacher-ng setpriv; do
   command -v "${command}" >/dev/null || die "Missing required command: ${command}"
 done
+python3 -c 'import os, socket, sys, time' ||
+  die "Python 3 standard library modules required by the APT proxy check are unavailable."
 getent passwd apt-cacher-ng >/dev/null || die "The apt-cacher-ng system user is missing."
 [[ -d "${OUTPUT_DIR}" ]] || die "Output directory does not exist: ${OUTPUT_DIR}"
 for output in "${ISO_NAME}" "${ISO_NAME}.sha3-512" "${ISO_NAME}.sha256"; do
@@ -331,20 +333,26 @@ import sys
 import time
 
 port, pid = map(int, sys.argv[1:])
+last_error = "the proxy did not return an HTTP response"
 for _ in range(100):
     try:
         os.kill(pid, 0)
         with socket.create_connection(("127.0.0.1", port), timeout=1) as connection:
             connection.sendall(b"GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")
-            if connection.recv(16).startswith(b"HTTP/"):
+            response = connection.recv(16)
+            if response.startswith(b"HTTP/"):
                 break
-    except OSError:
-        pass
+            last_error = f"unexpected HTTP response: {response!r}"
+    except OSError as error:
+        last_error = str(error)
     time.sleep(0.1)
 else:
+    print(f"APT proxy readiness check failed: {last_error}", file=sys.stderr)
     raise SystemExit(1)
 PY
 then
+  cat "${BUILD_DIR}/apt-proxy.log" >&2 ||
+    printf 'WARNING: Could not read the APT proxy log.\n' >&2
   die "The local APT proxy failed to start; see ${BUILD_DIR}/apt-proxy.log."
 fi
 kill -0 "${PROXY_PID}" 2>/dev/null || die "The local APT proxy stopped unexpectedly."
