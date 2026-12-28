@@ -24,6 +24,10 @@ the search container images during the build so the configured firewall does
 not require them to be pulled at runtime. Temporary copies of the chroot inputs
 increase peak disk usage; the build needs sufficient free space.
 
+The build is not limited to Debian `main`: LibreWolf and the required newer
+Yggdrasil come from external repositories, Portmaster comes from its vendor,
+and the ISO includes packages from Debian `non-free-firmware`.
+
 The `Build Tishina OS ISO` workflow can also be started manually with a new
 release tag. Images larger than 1.9 GiB are uploaded as numbered
 `.iso.part001`, `.iso.part002`, etc. Download all
@@ -280,7 +284,7 @@ PY
 
 ## Installed services and entry points
 
-- The application menu includes VLC, Audacious, Nomacs, LibreOffice Writer,
+- The application menu includes VLC, Audacious, Ristretto, Viewnior, LibreOffice Writer,
   Calc and Impress, XFCE Terminal, Geany, Python 3 and Git Terminal.
 - LibreWolf homepage: `http://127.0.0.1:4173/`
 - Local SearXNG API: `http://127.0.0.1:8080/`

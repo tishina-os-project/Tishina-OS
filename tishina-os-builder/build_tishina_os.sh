@@ -98,11 +98,23 @@ apt-get install -y --no-install-recommends \
   nginx docker.io \
   plymouth plymouth-themes \
   dconf-cli gnome-themes-extra adwaita-icon-theme \
-  vlc audacious nomacs \
+  vlc audacious ristretto viewnior \
   libreoffice-writer libreoffice-calc libreoffice-impress \
   xfce4-terminal geany git
 
 install -d -m 0755 /usr/share/applications
+cat > /usr/share/applications/tishina-photos.desktop <<'PHOTOS_DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Photos
+Name[bg]=Фото
+Exec=ristretto %F
+TryExec=ristretto
+Icon=org.xfce.ristretto
+Terminal=false
+Categories=Graphics;Viewer;
+PHOTOS_DESKTOP
+
 cat > /usr/share/applications/tishina-python3.desktop <<'PYTHON_DESKTOP'
 [Desktop Entry]
 Type=Application
