@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+﻿#!/usr/bin/env bash
 # Създадено и сглобено от Георги Пенчев върху основата на софтуер с отворен код / Created and assembled by Georgi Penchev using open-source components
 set -Eeuo pipefail
 umask 022
@@ -1070,3 +1070,7 @@ After installation:
 Direct networking and Yggdrasil enrollment are blocked by the Tor-only firewall.
 This configuration is unverified and does not guarantee anonymity or prevent every leak.
 FINISHED
+
+mkdir -p /opt/tishina /usr/share/doc/tishina-os
+[ -f /tmp/tishina-input/THIRD-PARTY-LICENSES.md ] && install -m 0644 /tmp/tishina-input/THIRD-PARTY-LICENSES.md /opt/tishina/THIRD-PARTY-LICENSES.md && install -m 0644 /tmp/tishina-input/THIRD-PARTY-LICENSES.md /usr/share/doc/tishina-os/THIRD-PARTY-LICENSES.md || true
+[ -f /tmp/tishina-input/LICENSE ] && install -m 0644 /tmp/tishina-input/LICENSE /opt/tishina/LICENSE && install -m 0644 /tmp/tishina-input/LICENSE /usr/share/doc/tishina-os/LICENSE || true
