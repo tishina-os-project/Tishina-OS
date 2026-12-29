@@ -71,6 +71,7 @@ an isolated environment before use. Secure Boot may need to be disabled.
   Tor-only firewall is active; the generated configuration has no peers or listeners.
 - The Tor-only nftables service is intended to deny IPv4 and IPv6 output
   except loopback and the `debian-tor` user, and to deny forwarded traffic.
+  Outgoing UDP port 123 is dropped before either exception.
   SearXNG uses host networking and the local Tor SOCKS proxy. UFW also denies
   outgoing and routed traffic except loopback and the Tor user. The stock
   `nftables.service` is masked to avoid its default ruleset flush.
@@ -79,6 +80,14 @@ an isolated environment before use. Secure Boot may need to be disabled.
   policies to DROP after UFW starts. The Live boot uses `noswap`; the image
   masks `swap.target` and runs `swapoff -a` at startup. These settings do not
   prevent a privileged process from explicitly enabling swap later.
+- NetworkManager is configured to randomize Wi-Fi scan and connection MAC
+  addresses and Ethernet connection MAC addresses. Device support and explicit
+  connection-profile settings can affect whether randomization is applied.
+- The system uses UTC and disables `systemd-timesyncd`. No replacement time
+  synchronization is configured; an inaccurate clock can break TLS.
+- `fs.suid_dumpable=0` disables dumps for non-dumpable privilege transitions,
+  and PAM limits set core size to zero for ordinary user sessions. These limits
+  do not by themselves cover every system service or external dump handler.
 - On the local OS web app, the Silence button also requests a privileged
   helper to sync and drop reclaimable page cache, dentries and inodes. This
   does not erase application memory or securely wipe data on disk. Failure is

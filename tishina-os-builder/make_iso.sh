@@ -104,6 +104,7 @@ gnupg
 jq
 openssl
 python3
+tzdata
 xz-utils
 extrepo
 ufw

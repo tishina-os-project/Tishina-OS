@@ -91,7 +91,7 @@ fi
 export DEBIAN_FRONTEND=noninteractive
 
 base_packages=(
-  ca-certificates curl gnupg jq openssl python3 xz-utils
+  ca-certificates curl gnupg jq openssl python3 tzdata xz-utils
   extrepo ufw iptables nftables systemd-resolved
   tor torsocks
   nginx docker.io
@@ -369,6 +369,14 @@ cat > /etc/NetworkManager/conf.d/90-tishina-resolved.conf <<'NM_CONFIG'
 [main]
 dns=systemd-resolved
 NM_CONFIG
+cat > /etc/NetworkManager/conf.d/99-tishina-mac.conf <<'NM_MAC_CONFIG'
+[device]
+wifi.scan-rand-mac-address=yes
+
+[connection]
+wifi.cloned-mac-address=random
+ethernet.cloned-mac-address=random
+NM_MAC_CONFIG
 if [[ -e /etc/resolv.conf && ! -L /etc/resolv.conf ]]; then
   cp -n /etc/resolv.conf /etc/resolv.conf.tishina-backup
 fi
@@ -380,7 +388,26 @@ cat > /etc/sysctl.d/99-tishina-hardening.conf <<'SYSCTL_HARDENING'
 net.ipv6.conf.all.disable_ipv6=1
 net.ipv6.conf.default.disable_ipv6=1
 net.ipv6.conf.lo.disable_ipv6=1
+fs.suid_dumpable=0
 SYSCTL_HARDENING
+
+install -d -m 0755 /etc/security/limits.d
+cat > /etc/security/limits.d/99-tishina-nocore.conf <<'NOCORE_LIMITS'
+* hard core 0
+* soft core 0
+NOCORE_LIMITS
+
+log "Configuring UTC and disabling systemd time synchronization"
+[[ -f /usr/share/zoneinfo/Etc/UTC ]] || die "UTC timezone data is missing."
+printf 'Etc/UTC\n' > /etc/timezone
+ln -sfn /usr/share/zoneinfo/Etc/UTC /etc/localtime
+if [[ -f /lib/systemd/system/systemd-timesyncd.service ||
+  -f /usr/lib/systemd/system/systemd-timesyncd.service ||
+  -f /etc/systemd/system/systemd-timesyncd.service ]]; then
+  systemctl --root=/ disable systemd-timesyncd.service
+else
+  log "systemd-timesyncd.service is not installed."
+fi
 
 cat > /etc/systemd/system/tishina-noswap.service <<'NOSWAP_UNIT'
 [Unit]
@@ -442,6 +469,7 @@ cat > /etc/tishina/tor-lockdown.nft <<'TOR_FIREWALL'
 table inet tishina_tor_lockdown {
   chain output {
     type filter hook output priority -200; policy drop;
+    udp dport 123 drop
     oifname "lo" accept
     meta skuid "debian-tor" accept
   }
