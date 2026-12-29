@@ -212,6 +212,18 @@ function AppContent() {
       setResetError(true);
     }
     setResetCount((count) => count + 1);
+    if (window.location.origin === 'http://127.0.0.1:4173') {
+      void fetch('/_tishina/drop-caches', {
+        method: 'POST',
+        headers: { 'X-Tishina-Reset': '1' },
+        cache: 'no-store',
+      }).then((response) => {
+        if (!response.ok) throw new Error(`Kernel cache reset failed: ${response.status}`);
+      }).catch((cause) => {
+        console.error('Could not clear kernel caches.', cause);
+        setResetError(true);
+      });
+    }
     void closing?.catch((cause) => {
       console.error('Could not close all chat rooms.', cause);
       setResetError(true);

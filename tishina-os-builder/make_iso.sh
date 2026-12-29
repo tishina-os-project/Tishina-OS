@@ -73,7 +73,7 @@ cd "${BUILD_DIR}"
     --bootloaders "syslinux grub-efi" \
     --archive-areas "main contrib non-free non-free-firmware" \
     --debian-installer none \
-    --bootappend-live "boot=live components hostname=tishina" \
+    --bootappend-live "boot=live components hostname=tishina ipv6.disable=1 noswap" \
     --iso-volume "TISHINA_OS" \
     --uefi-secure-boot disable
 )
@@ -107,6 +107,7 @@ python3
 xz-utils
 extrepo
 ufw
+iptables
 nftables
 systemd-resolved
 tor

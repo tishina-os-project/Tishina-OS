@@ -92,7 +92,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 base_packages=(
   ca-certificates curl gnupg jq openssl python3 xz-utils
-  extrepo ufw nftables systemd-resolved
+  extrepo ufw iptables nftables systemd-resolved
   tor torsocks
   nginx docker.io
   plymouth plymouth-themes
@@ -374,6 +374,31 @@ if [[ -e /etc/resolv.conf && ! -L /etc/resolv.conf ]]; then
 fi
 ln -sfn /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 
+log "Disabling IPv6 and automatic swap"
+install -d -m 0755 /etc/sysctl.d
+cat > /etc/sysctl.d/99-tishina-hardening.conf <<'SYSCTL_HARDENING'
+net.ipv6.conf.all.disable_ipv6=1
+net.ipv6.conf.default.disable_ipv6=1
+net.ipv6.conf.lo.disable_ipv6=1
+SYSCTL_HARDENING
+
+cat > /etc/systemd/system/tishina-noswap.service <<'NOSWAP_UNIT'
+[Unit]
+Description=Disable active swap
+DefaultDependencies=no
+Requires=local-fs.target
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/swapoff -a
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target
+NOSWAP_UNIT
+
 log "Preparing UFW defaults without applying firewall rules in the build host"
 install -d -m 0755 /etc/ufw
 set_ufw_enabled() {
@@ -444,6 +469,26 @@ ExecStart=/usr/sbin/nft -f /etc/tishina/tor-lockdown.nft
 WantedBy=multi-user.target
 TOR_FIREWALL_UNIT
 
+cat > /etc/systemd/system/tishina-ipv6-firewall.service <<'IPV6_FIREWALL_UNIT'
+[Unit]
+Description=Set IPv6 firewall policies to drop
+DefaultDependencies=no
+Requires=ufw.service
+After=ufw.service
+Before=network-pre.target NetworkManager.service systemd-networkd.service systemd-resolved.service docker.service portmaster.service tor@default.service
+ConditionPathExists=/proc/sys/net/ipv6/conf/all/disable_ipv6
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/ip6tables -P INPUT DROP
+ExecStart=/usr/sbin/ip6tables -P FORWARD DROP
+ExecStart=/usr/sbin/ip6tables -P OUTPUT DROP
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+IPV6_FIREWALL_UNIT
+
 for service in NetworkManager.service systemd-networkd.service systemd-resolved.service docker.service ufw.service portmaster.service tor@default.service; do
   install -d -m 0755 "/etc/systemd/system/${service}.d"
   cat > "/etc/systemd/system/${service}.d/90-tishina-tor-lockdown.conf" <<'TOR_FIREWALL_DEPENDENCY'
@@ -451,6 +496,14 @@ for service in NetworkManager.service systemd-networkd.service systemd-resolved.
 Requires=tishina-tor-lockdown.service
 After=tishina-tor-lockdown.service
 TOR_FIREWALL_DEPENDENCY
+done
+
+for service in NetworkManager.service systemd-networkd.service systemd-resolved.service docker.service portmaster.service tor@default.service; do
+  cat > "/etc/systemd/system/${service}.d/91-tishina-ipv6-firewall.conf" <<'IPV6_FIREWALL_DEPENDENCY'
+[Unit]
+Requires=tishina-ipv6-firewall.service
+After=tishina-ipv6-firewall.service
+IPV6_FIREWALL_DEPENDENCY
 done
 
 install -d -m 0755 /etc/systemd/system/portmaster.service.d
@@ -565,6 +618,14 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     add_header X-Content-Type-Options "nosniff" always;
 
+    location = /_tishina/drop-caches {
+        if ($host != 127.0.0.1) { return 403; }
+        if ($http_origin != "http://127.0.0.1:4173") { return 403; }
+        if ($http_x_tishina_reset != "1") { return 403; }
+        limit_except POST { deny all; }
+        proxy_pass http://unix:/run/tishina-cache/control.sock:;
+    }
+
     location / {
         try_files $uri $uri/ /index.html;
     }
@@ -572,6 +633,69 @@ server {
 NGINX_SITE
 ln -sfn /etc/nginx/sites-available/tishina-app /etc/nginx/sites-enabled/tishina-app
 nginx -t
+
+cat > /usr/local/sbin/tishina-drop-caches <<'DROP_CACHES'
+#!/usr/bin/python3
+import grp
+import http.server
+import logging
+import os
+import socketserver
+
+socket_path = "/run/tishina-cache/control.sock"
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        if (self.path != "/_tishina/drop-caches"
+                or self.headers.get("Origin") != "http://127.0.0.1:4173"
+                or self.headers.get("X-Tishina-Reset") != "1"):
+            self.send_error(403)
+            return
+        try:
+            os.sync()
+            with open("/proc/sys/vm/drop_caches", "w", encoding="ascii") as control:
+                control.write("3\n")
+        except OSError:
+            logging.exception("Could not drop kernel caches")
+            self.send_error(500)
+            return
+        self.send_response(204)
+        self.end_headers()
+
+    def log_message(self, format, *args):
+        logging.info(format, *args)
+
+
+logging.basicConfig(level=logging.INFO)
+if os.path.exists(socket_path):
+    os.unlink(socket_path)
+with socketserver.UnixStreamServer(socket_path, Handler) as server:
+    os.chown(socket_path, 0, grp.getgrnam("www-data").gr_gid)
+    os.chmod(socket_path, 0o660)
+    server.serve_forever()
+DROP_CACHES
+chmod 0755 /usr/local/sbin/tishina-drop-caches
+
+cat > /etc/systemd/system/tishina-drop-caches.service <<'DROP_CACHES_UNIT'
+[Unit]
+Description=Tishina kernel cache reset helper
+After=local-fs.target
+
+[Service]
+Type=simple
+RuntimeDirectory=tishina-cache
+RuntimeDirectoryMode=0755
+ExecStart=/usr/local/sbin/tishina-drop-caches
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target
+DROP_CACHES_UNIT
 
 cat > /usr/local/sbin/tishina-search-compose <<'COMPOSE_RUNNER'
 #!/usr/bin/env bash
@@ -1041,6 +1165,10 @@ log "Enabling services for the installed system"
 systemctl --root=/ enable systemd-resolved.service
 systemctl --root=/ enable ufw.service
 systemctl --root=/ mask nftables.service
+systemctl --root=/ mask swap.target
+systemctl --root=/ enable tishina-noswap.service
+systemctl --root=/ enable tishina-ipv6-firewall.service
+systemctl --root=/ enable tishina-drop-caches.service
 systemctl --root=/ enable tishina-tor-lockdown.service
 systemctl --root=/ enable docker.service
 systemctl --root=/ enable nginx.service

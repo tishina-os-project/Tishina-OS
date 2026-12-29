@@ -74,6 +74,15 @@ an isolated environment before use. Secure Boot may need to be disabled.
   SearXNG uses host networking and the local Tor SOCKS proxy. UFW also denies
   outgoing and routed traffic except loopback and the Tor user. The stock
   `nftables.service` is masked to avoid its default ruleset flush.
+- IPv6 is disabled through sysctl, and Live boot also uses `ipv6.disable=1`.
+  When IPv6 is available, a service sets the IPv6 INPUT, FORWARD and OUTPUT
+  policies to DROP after UFW starts. The Live boot uses `noswap`; the image
+  masks `swap.target` and runs `swapoff -a` at startup. These settings do not
+  prevent a privileged process from explicitly enabling swap later.
+- On the local OS web app, the Silence button also requests a privileged
+  helper to sync and drop reclaimable page cache, dentries and inodes. This
+  does not erase application memory or securely wipe data on disk. Failure is
+  reported in the app and in the helper's systemd journal.
 - This configuration has not been validated against leaks, service restarts,
   boot races or conflicting firewall tools. It cannot guarantee anonymity:
   the first Tor relay and network provider can see the device's IP address.
